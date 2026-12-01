@@ -123,9 +123,12 @@ pub async fn health(pool: &PgPool) -> AppResult<Health> {
         sqlx::query_as("SELECT current_setting('server_version'), current_database()")
             .fetch_one(pool)
             .await?;
-    let migrations_applied: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE success")
-            .fetch_one(pool)
-            .await?;
+    // A fresh database (never migrated) has no _sqlx_migrations table: report 0.
+    let migrated: bool = sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL").fetch_one(pool).await?;
+    let migrations_applied: i64 = if migrated {
+        sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE success").fetch_one(pool).await?
+    } else {
+        0
+    };
     Ok(Health { ok: true, server_version, database, latency_ms: t.elapsed().as_millis(), migrations_applied })
 }
