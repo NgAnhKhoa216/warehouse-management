@@ -30,6 +30,11 @@ fn voucher(loai: &str, tu: Option<i64>, den: Option<i64>, shift: Option<i64>, no
     }
 }
 
+async fn add_member(tx: &mut sqlx::PgConnection, shift: i64, employee: i64) -> AppResult<()> {
+    sqlx::query("INSERT INTO shift_members (shift_id, employee_id) VALUES ($1, $2)").bind(shift).bind(employee).execute(&mut *tx).await?;
+    Ok(())
+}
+
 pub async fn load(pool: &PgPool, user: &CurrentUser) -> AppResult<()> {
     let mut tx = pool.begin().await?;
     let n: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM products) + (SELECT count(*) FROM employees)").fetch_one(&mut *tx).await?;
@@ -42,6 +47,9 @@ pub async fn load(pool: &PgPool, user: &CurrentUser) -> AppResult<()> {
     for ten in ["Lầu 1 - Khu A", "Lầu 1 - Khu B", "Lầu 2 - Food court", "Lầu 3 - Cafe"] {
         let id: i64 = sqlx::query_scalar("INSERT INTO locations (ten, loai) VALUES ($1, 'KHU_LAU') RETURNING id").bind(ten).fetch_one(&mut *tx).await?;
         khu.push(id);
+    }
+    for ten in ["Chi nhánh Quận 1", "Chi nhánh Thủ Đức"] {
+        sqlx::query("INSERT INTO locations (ten, loai) VALUES ($1, 'CHI_NHANH')").bind(ten).execute(&mut *tx).await?;
     }
     let products = [
         ("NS001", "Nước suối Aquafina 500ml", "chai"),
@@ -116,6 +124,7 @@ pub async fn load(pool: &PgPool, user: &CurrentUser) -> AppResult<()> {
     .bind(yesterday)
     .fetch_one(&mut *tx)
     .await?;
+    add_member(&mut tx, s1, emp[0]).await?;
     kho::post_tx(&mut tx, user, &voucher("XUAT_KHO_TONG_SANG_KHU", Some(kho), Some(khu[0]), Some(s1), Some("Nhận hàng đầu ca"), items(&[(p(1), 48), (p(3), 24), (p(7), 30)])), true).await?;
     kho::post_tx(&mut tx, user, &voucher("BAN_RA", Some(khu[0]), None, Some(s1), None, items(&[(p(1), 30), (p(3), 15), (p(7), 22)])), true).await?;
     let counts = [
@@ -131,6 +140,9 @@ pub async fn load(pool: &PgPool, user: &CurrentUser) -> AppResult<()> {
         .bind(today)
         .fetch_one(&mut *tx)
         .await?;
+    // Bình and Cường share today's shift at Khu B
+    add_member(&mut tx, s2, emp[1]).await?;
+    add_member(&mut tx, s2, emp[2]).await?;
     kho::post_tx(&mut tx, user, &voucher("XUAT_KHO_TONG_SANG_KHU", Some(kho), Some(khu[1]), Some(s2), Some("Nhận hàng đầu ca"), items(&[(p(2), 24), (p(4), 36), (p(9), 20)])), true).await?;
     kho::post_tx(&mut tx, user, &voucher("BAN_RA", Some(khu[1]), None, Some(s2), None, items(&[(p(4), 14), (p(9), 6)])), true).await?;
 

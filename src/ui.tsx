@@ -9,7 +9,10 @@ import type { Employee, Location, Product, User } from "@/types";
 export type AppData = {
   user: User;
   products: Product[];
+  /** Central warehouse and sales areas. */
   locations: Location[];
+  /** Other branches (borrow / lend). */
+  branches: Location[];
   employees: Employee[];
   reloadRefs: () => Promise<void>;
   can: (perm: string) => boolean;

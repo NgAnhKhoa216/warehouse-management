@@ -8,8 +8,12 @@ export const TYPES: Record<string, { label: string; tone: string }> = {
   TRA_VE_KHO_TONG: { label: "Trả về kho tổng", tone: "tra" },
   THAT_THOAT: { label: "Thất thoát", tone: "mat" },
   DIEU_CHINH: { label: "Điều chỉnh", tone: "chinh" },
+  MUON_VAO: { label: "Mượn hàng", tone: "nhap" },
+  TRA_MUON: { label: "Trả hàng mượn", tone: "tra" },
+  CHO_MUON: { label: "Cho mượn", tone: "chuyen" },
+  NHAN_TRA: { label: "Nhận trả", tone: "nhap" },
 };
-export const TYPE_ORDER = ["NHAP_KHO_TONG", "XUAT_KHO_TONG_SANG_KHU", "BAN_RA", "TRA_VE_KHO_TONG", "LUAN_CHUYEN", "THAT_THOAT", "DIEU_CHINH"];
+export const TYPE_ORDER = ["NHAP_KHO_TONG", "XUAT_KHO_TONG_SANG_KHU", "BAN_RA", "TRA_VE_KHO_TONG", "LUAN_CHUYEN", "THAT_THOAT", "DIEU_CHINH", "MUON_VAO", "TRA_MUON", "CHO_MUON", "NHAN_TRA"];
 
 export const ROLES: Record<string, string> = {
   ADMIN: "Quản trị",
@@ -24,6 +28,7 @@ export const money = (n: unknown) => (n == null ? "" : `${Number(n).toLocaleStri
 export const time = (t: string) => new Date(t).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
 export const dateTime = (t?: string | null) => (t ? new Date(t).toLocaleString("vi-VN") : "");
 export const day = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("vi-VN");
+export const weekday = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("vi-VN", { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" });
 
 /** Local business date as YYYY-MM-DD, `back` days ago. */
 export const today = (back = 0) => new Date(Date.now() - back * 864e5).toLocaleDateString("sv-SE");

@@ -8,13 +8,14 @@ import type { Row } from "@/types";
 import { Empty, Field, Sheet, Tabs, toast, toastError, useApp, useLoad } from "@/ui";
 
 // ================= Danh mục =================
-type Kind = "sp" | "khu" | "nv";
-const KINDS: Record<Kind, { data: "products" | "locations" | "employees"; save: string; title: string; line: (r: Row) => [string, string] }> = {
+type Kind = "sp" | "khu" | "cn" | "nv";
+const KINDS: Record<Kind, { data: "products" | "locations" | "branches" | "employees"; save: string; title: string; line: (r: Row) => [string, string] }> = {
   sp: { data: "products", save: "danhmuc.save_product", title: "sản phẩm", line: (r) => [r.ten_hang, `${r.ma_hang} · ${r.don_vi_tinh}`] },
   khu: {
     data: "locations", save: "danhmuc.save_location", title: "khu/lầu",
     line: (r) => [r.ten, `${r.loai === "KHO_TONG" ? "Kho tổng" : "Khu/lầu bán hàng"}${r.cho_phep_ton_am ? " · cho phép tồn âm" : ""}`],
   },
+  cn: { data: "branches", save: "danhmuc.save_location", title: "chi nhánh", line: (r) => [r.ten, "Chi nhánh khác (mượn – trả hàng)"] },
   nv: {
     data: "employees", save: "danhmuc.save_employee", title: "nhân viên",
     line: (r) => [r.ten, `${r.ma_nv}${r.username ? ` · ${r.username} · ${ROLES[r.role] ?? r.role ?? ""}` : " · chưa có tài khoản"}`],
@@ -31,7 +32,7 @@ export function DanhMucPage() {
         <h1>Danh mục</h1>
         {!edit && <p>Chỉ quản trị viên được thêm và sửa.</p>}
       </header>
-      <Tabs tabs={[{ value: "sp", label: "Sản phẩm" }, { value: "khu", label: "Kho & khu/lầu" }, { value: "nv", label: "Nhân viên" }]} value={tab} onChange={setTab} />
+      <Tabs tabs={[{ value: "sp", label: "Sản phẩm" }, { value: "khu", label: "Kho & khu/lầu" }, { value: "cn", label: "Chi nhánh khác" }, { value: "nv", label: "Nhân viên" }]} value={tab} onChange={setTab} />
       <Catalog key={tab} kind={tab} edit={edit} />
     </div>
   );
@@ -54,7 +55,7 @@ function Catalog({ kind, edit }: { kind: Kind; edit: boolean }) {
   };
   return (
     <section className="panel">
-      {edit && <button className="btn btn-primary" onClick={() => setForm(kind === "nv" ? { role: "NHAN_VIEN" } : kind === "sp" ? { don_vi_tinh: "cái" } : {})}>Thêm {k.title}</button>}
+      {edit && <button className="btn btn-primary" onClick={() => setForm(kind === "nv" ? { role: "NHAN_VIEN" } : kind === "sp" ? { don_vi_tinh: "cái" } : kind === "cn" ? { loai: "CHI_NHANH" } : {})}>Thêm {k.title}</button>}
       <ul className="cat-list">
         {list.map((r) => {
           const [a, b] = k.line(r);
@@ -87,6 +88,9 @@ function Catalog({ kind, edit }: { kind: Kind; edit: boolean }) {
                 <Field label="Tên khu/lầu"><input className="input" required value={form.ten ?? ""} onChange={(e) => setForm({ ...form, ten: e.target.value })} /></Field>
                 <label className="check"><input type="checkbox" checked={!!form.cho_phep_ton_am} onChange={(e) => setForm({ ...form, cho_phep_ton_am: e.target.checked })} />Cho phép tồn âm</label>
               </>
+            )}
+            {kind === "cn" && (
+              <Field label="Tên chi nhánh"><input className="input" required value={form.ten ?? ""} onChange={(e) => setForm({ ...form, ten: e.target.value })} /></Field>
             )}
             {kind === "nv" && (
               <>

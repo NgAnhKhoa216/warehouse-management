@@ -14,6 +14,6 @@ export type User = {
 export type Row = Record<string, any>;
 
 export type Product = { id: number; ma_hang: string; ten_hang: string; don_vi_tinh: string; dang_hoat_dong: boolean };
-export type Location = { id: number; ten: string; loai: "KHO_TONG" | "KHU_LAU"; cho_phep_ton_am: boolean; dang_hoat_dong: boolean };
+export type Location = { id: number; ten: string; loai: "KHO_TONG" | "KHU_LAU" | "CHI_NHANH"; cho_phep_ton_am: boolean; dang_hoat_dong: boolean };
 export type Employee = { id: number; ma_nv: string; ten: string; dang_hoat_dong: boolean; username?: string | null; role?: string | null };
 export type Line = { product_id: number; so_luong: number };

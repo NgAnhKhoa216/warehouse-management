@@ -5,6 +5,7 @@ import { ChangePasswordSheet, ConnectionErrorPage, ForcedPasswordChange, LoginPa
 import { DanhMucPage, HeThongPage } from "@/pages/admin";
 import { CaPage, ChuyenPage, DieuChinhPage, KhoPage, KhuPage, KiemKePage } from "@/pages/ops";
 import { BaoCaoPage, LichSuPage } from "@/pages/reports";
+import { MuonTraPage } from "@/pages/muontra";
 import { useAuth } from "@/stores/auth";
 import type { Employee, Location, Product, User } from "@/types";
 import { AppCtx, Empty, Toasts, toastError } from "@/ui";
@@ -15,6 +16,7 @@ const PAGES: { key: string; label: string; icon: string; perm: string | null; C:
   { key: "kho", label: "Kho tổng", icon: "▦", perm: "kho.van_hanh", C: KhoPage },
   { key: "khu", label: "Theo khu", icon: "◧", perm: "kho.van_hanh", C: KhuPage },
   { key: "chuyen", label: "Luân chuyển", icon: "⇄", perm: "kho.van_hanh", C: ChuyenPage },
+  { key: "muontra", label: "Mượn – trả", icon: "⇆", perm: "phieu.MUON_VAO", C: MuonTraPage },
   { key: "kiemke", label: "Kiểm kê", icon: "✓", perm: "kiemke", C: KiemKePage },
   { key: "chinh", label: "Điều chỉnh", icon: "±", perm: "phieu.DIEU_CHINH", C: DieuChinhPage },
   { key: "baocao", label: "Báo cáo", icon: "▤", perm: "baocao.xem", C: BaoCaoPage },
@@ -45,16 +47,16 @@ export default function App() {
 
 function Shell({ user }: { user: User }) {
   const logout = useAuth((s) => s.logout);
-  const [refs, setRefs] = useState<{ products: Product[]; locations: Location[]; employees: Employee[] } | null>(null);
+  const [refs, setRefs] = useState<{ products: Product[]; locations: Location[]; branches: Location[]; employees: Employee[] } | null>(null);
   const [page, setPage] = useState<string | null>(null);
   const [pwOpen, setPwOpen] = useState(false);
   const reloadRefs = useCallback(async () => {
-    const [products, locations, employees] = await Promise.all([
+    const [products, all, employees] = await Promise.all([
       call<Product[]>("danhmuc.products"),
       call<Location[]>("danhmuc.locations"),
       call<Employee[]>("danhmuc.employees"),
     ]);
-    setRefs({ products, locations, employees });
+    setRefs({ products, employees, locations: all.filter((l) => l.loai !== "CHI_NHANH"), branches: all.filter((l) => l.loai === "CHI_NHANH") });
   }, []);
   useEffect(() => {
     reloadRefs().catch(toastError);

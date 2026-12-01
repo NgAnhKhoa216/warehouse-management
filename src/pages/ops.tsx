@@ -1,7 +1,7 @@
 // Day-to-day screens: Ca của tôi, Kho tổng (+ đền hàng), Theo khu, Luân chuyển, Kiểm kê, Điều chỉnh.
 import { useEffect, useMemo, useState } from "react";
 import { call } from "@/lib/api";
-import { fmt, money, norm, time, day, round3 } from "@/lib/kho";
+import { fmt, money, norm, time, day, round3, today, weekday } from "@/lib/kho";
 import type { Location, Row } from "@/types";
 import { ActionGrid, AreaMode, CountList, LocationStock, ModeHead, QuickEntry, countTotals, post, toCountRows } from "@/entry";
 import { Chips, Empty, Field, Sheet, StockList, Tabs, khoTong, rows, toast, toastError, useApp, useLoad } from "@/ui";
@@ -56,13 +56,7 @@ function InShift({ shift, onClosed }: { shift: Row; onClosed: () => void }) {
   if (mode !== "home") return <AreaMode khu={khu} mode={mode} onBack={back} />;
   return (
     <div className="page page-flow">
-      <header className="shift-banner">
-        <div>
-          <p className="shift-label">Đang trong ca</p>
-          <h1>{khu.ten}</h1>
-        </div>
-        <p className="shift-time">Từ {time(shift.thoi_gian_bat_dau)}</p>
-      </header>
+      <ShiftBanner shift={shift} />
       <ActionGrid actions={["ban", "nhap", "chuyen", "tra"]} onPick={setMode}
         extra={
           <button className="action action-wide tone-ketca" onClick={() => setMode("ketca")}>
@@ -72,6 +66,25 @@ function InShift({ shift, onClosed }: { shift: Row; onClosed: () => void }) {
         } />
       <ShiftStock shift={shift} tick={tick} />
     </div>
+  );
+}
+
+const memberNames = (shift: Row) => (shift.members as Row[] | undefined)?.map((m) => m.ten).join(", ") ?? "";
+
+/** Area, date, opening time and staff of an open shift; warns when it was opened on an earlier day. */
+function ShiftBanner({ shift }: { shift: Row }) {
+  return (
+    <>
+      <header className="shift-banner">
+        <div>
+          <p className="shift-label">Đang trong ca · {weekday(shift.ngay)}</p>
+          <h1>{shift.khu.ten}</h1>
+          <p className="shift-time">Nhân viên: {memberNames(shift)}</p>
+        </div>
+        <p className="shift-time">Mở lúc {time(shift.thoi_gian_bat_dau)}</p>
+      </header>
+      {shift.ngay < today() && <p className="warn">Ca này mở từ ngày {day(shift.ngay)} và chưa kết. Mỗi ngày nên kết ca trước khi mở ca mới.</p>}
+    </>
   );
 }
 
@@ -119,9 +132,9 @@ function CloseShift({ shift, head, onDone }: { shift: Row; head: React.ReactNode
     const lost = (result.reconciled as Row[]).filter((r) => r.that_thoat > 0);
     return (
       <div className="page page-flow">
-        <header className="page-head"><h1>Đã kết ca</h1><p>Hàng thực tế đã được trả về kho tổng.</p></header>
+        <header className="page-head"><h1>Đã kết ca</h1><p>Ca ngày {day(shift.ngay)} tại {shift.khu.ten} · mở lúc {time(shift.thoi_gian_bat_dau)}, kết lúc {time(new Date().toISOString())}. Hàng thực tế đã được trả về kho tổng.</p></header>
         <section className="panel">
-          <h2>{lost.length ? "Hàng thiếu được ghi thất thoát" : "Không có hàng thiếu"}</h2>
+          <h2>{lost.length ? `Hàng thiếu được ghi thất thoát (${shift.khu.ten} đền hàng)` : "Không có hàng thiếu"}</h2>
           {lost.length > 0 && (
             <ul className="stock-list">
               {lost.map((r) => <li key={r.product_id}><span>{name(r.product_id)}</span><b className="neg">−{fmt(r.that_thoat)}</b></li>)}
@@ -149,7 +162,7 @@ function CloseShift({ shift, head, onDone }: { shift: Row; head: React.ReactNode
       <Sheet open={confirm} onClose={() => setConfirm(false)} title="Xác nhận kết ca" tone="tra">
         <div className="confirm-body">
           <p>Sau khi kết ca, phiếu trong ca sẽ bị khoá, không sửa được.</p>
-          {thieu > 0 && <p className="warn">Thiếu {fmt(thieu)} sản phẩm sẽ được ghi thất thoát cho bạn.</p>}
+          {thieu > 0 && <p className="warn">Thiếu {fmt(thieu)} sản phẩm sẽ được ghi thất thoát, {shift.khu.ten} đền hàng.</p>}
           <p>Trả về kho tổng: <b>{fmt(traVe)}</b> sản phẩm.</p>
           <button className="btn btn-primary btn-xl" disabled={busy} onClick={close}>{busy ? "Đang kết ca…" : "Kết ca"}</button>
         </div>
@@ -166,7 +179,7 @@ export function KhoPage() {
     ...(can("phieu.NHAP_KHO_TONG") ? [{ value: "nhap", label: "Nhập từ NCC" }, { value: "xuat", label: "Xuất sang khu" }] : []),
     { value: "sanh", label: "Bán tại sảnh" },
     { value: "ton", label: "Tồn kho tổng" },
-    ...(can("denhang") ? [{ value: "den", label: "Nhân viên đền hàng" }] : []),
+    ...(can("denhang") ? [{ value: "den", label: "Khu đền hàng" }] : []),
   ];
   const [tab, setTab] = useState(tabs[0].value);
   const [dest, setDest] = useState<number | null>(null);
@@ -221,13 +234,15 @@ function DenHang() {
   const [items, setItems] = useState<Row[]>([]);
   useEffect(() => { if (list.data) setItems(list.data); }, [list.data]);
   const groups = useMemo(() => {
-    const m = new Map<number, { id: number; ten: string; ma: string; rows: Row[]; tien: number; thieuGia: number }>();
+    // an area (khu) owes losses found there; the central warehouse's losses are owed by a person
+    const m = new Map<string, { id: string; ten: string; ma: string; rows: Row[]; tien: number; thieuGia: number }>();
     for (const r of items) {
-      const g = m.get(r.employee_id) ?? { id: r.employee_id, ten: r.ten_nv, ma: r.ma_nv, rows: [] as Row[], tien: 0, thieuGia: 0 };
+      const id = r.location_id ? `khu-${r.location_id}` : `nv-${r.employee_id}`;
+      const g = m.get(id) ?? { id, ten: r.location_id ? r.khu_ten : r.ten_nv, ma: r.location_id ? "Khu đền hàng" : `Nhân viên ${r.ma_nv}`, rows: [] as Row[], tien: 0, thieuGia: 0 };
       g.rows.push(r);
       g.tien += Number(r.so_tien || 0);
       if (r.so_tien == null) g.thieuGia += 1;
-      m.set(r.employee_id, g);
+      m.set(id, g);
     }
     return [...m.values()];
   }, [items]);
@@ -252,10 +267,10 @@ function DenHang() {
         <button className="btn btn-primary" onClick={() => setAdding(true)}>Thêm khoản đền</button>
       </div>
       {status === "cho" && items.length > 0 && (
-        <p className="dh-total">Còn phải thu <b>{money(total)}</b> từ {groups.length} nhân viên{groups.some((g) => g.thieuGia) && <span className="muted"> · có khoản chưa nhập tiền</span>}</p>
+        <p className="dh-total">Còn phải thu <b>{money(total)}</b> từ {groups.length} khu/nhân viên{groups.some((g) => g.thieuGia) && <span className="muted"> · có khoản chưa nhập tiền</span>}</p>
       )}
       {list.loading ? <Empty>Đang tải…</Empty> : groups.length === 0 ? (
-        <Empty>{status === "cho" ? "Không còn khoản đền nào chưa đóng. Hàng thất thoát sẽ tự hiện ở đây." : "Chưa có khoản nào đã đóng."}</Empty>
+        <Empty>{status === "cho" ? "Không còn khoản đền nào chưa đóng. Hàng thất thoát ở khu sẽ tự hiện ở đây (khu đền hàng)." : "Chưa có khoản nào đã đóng."}</Empty>
       ) : groups.map((g) => (
         <section key={g.id} className="panel dh-group">
           <header className="dh-head">
@@ -277,7 +292,7 @@ function DenHang() {
                 <div className="dh-what">
                   <b>{r.ten_hang ? `${r.ten_hang} × ${fmt(r.so_luong)} ${r.don_vi_tinh}` : r.noi_dung}</b>
                   <small className="muted">
-                    {day(r.ngay)}{r.location_ten && ` · ${r.location_ten}`}{r.so_phieu && ` · ${r.so_phieu}`}{r.ten_hang && r.noi_dung && ` · ${r.noi_dung}`}
+                    {day(r.ngay)}{r.location_ten && !r.location_id && ` · ${r.location_ten}`}{r.nhan_vien_ca && ` · Nhân viên ca: ${r.nhan_vien_ca}`}{r.so_phieu && ` · ${r.so_phieu}`}{r.ten_hang && r.noi_dung && ` · ${r.noi_dung}`}
                     {r.dong_luc && ` · đóng ${new Date(r.dong_luc).toLocaleDateString("vi-VN")}`}
                   </small>
                 </div>
@@ -313,26 +328,29 @@ function MoneyInput({ value, onSave, disabled }: { value: number | null; onSave:
 }
 
 function AddCompensation({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: () => void }) {
-  const { employees } = useApp();
-  const [f, setF] = useState({ employee_id: "", noi_dung: "", so_tien: "" });
-  useEffect(() => { if (open) setF({ employee_id: "", noi_dung: "", so_tien: "" }); }, [open]);
+  const { employees, locations } = useApp();
+  const [f, setF] = useState({ who: "khu", id: "", noi_dung: "", so_tien: "" });
+  useEffect(() => { if (open) setF({ who: "khu", id: "", noi_dung: "", so_tien: "" }); }, [open]);
   return (
     <Sheet open={open} onClose={onClose} title="Thêm khoản đền">
       <form className="form" onSubmit={async (e) => {
         e.preventDefault();
         try {
           const d = f.so_tien.replace(/\D/g, "");
-          await call("denhang.add", { employee_id: Number(f.employee_id), noi_dung: f.noi_dung.trim(), so_tien: d ? Number(d) : null });
+          await call("denhang.add", { [f.who === "khu" ? "location_id" : "employee_id"]: Number(f.id), noi_dung: f.noi_dung.trim(), so_tien: d ? Number(d) : null });
           toast("Đã thêm khoản đền");
           onAdded();
         } catch (err) {
           toastError(err);
         }
       }}>
-        <Field label="Nhân viên">
-          <select className="input" required value={f.employee_id} onChange={(e) => setF({ ...f, employee_id: e.target.value })}>
-            <option value="">Chọn nhân viên</option>
-            {employees.filter((x) => x.dang_hoat_dong).map((x) => <option key={x.id} value={x.id}>{x.ma_nv} · {x.ten}</option>)}
+        <Chips label="Ai đền" value={f.who} onChange={(who) => setF({ ...f, who, id: "" })} options={[{ value: "khu", label: "Khu đền" }, { value: "nv", label: "Nhân viên đền" }]} />
+        <Field label={f.who === "khu" ? "Khu" : "Nhân viên"}>
+          <select className="input" required value={f.id} onChange={(e) => setF({ ...f, id: e.target.value })}>
+            <option value="">{f.who === "khu" ? "Chọn khu" : "Chọn nhân viên"}</option>
+            {f.who === "khu"
+              ? locations.filter((l) => l.loai === "KHU_LAU" && l.dang_hoat_dong).map((l) => <option key={l.id} value={l.id}>{l.ten}</option>)
+              : employees.filter((x) => x.dang_hoat_dong).map((x) => <option key={x.id} value={x.id}>{x.ma_nv} · {x.ten}</option>)}
           </select>
         </Field>
         <Field label="Nội dung">
@@ -353,23 +371,141 @@ export function KhuPage() {
   const locs = locations.filter((l) => l.dang_hoat_dong).sort((a, b) => (a.loai === b.loai ? a.ten.localeCompare(b.ten, "vi") : a.loai === "KHO_TONG" ? -1 : 1));
   const [id, setId] = useState<number | null>(null);
   const [mode, setMode] = useState("home");
+  const [closing, setClosing] = useState<Row | null>(null);
   const [tick, setTick] = useState(0);
   const loc = locations.find((l) => l.id === id);
-  if (loc && mode !== "home") return <AreaMode khu={loc} mode={mode} onBack={() => { setMode("home"); setTick((t) => t + 1); }} />;
+  const back = () => { setMode("home"); setClosing(null); setTick((t) => t + 1); };
+  if (loc && closing) return <CloseShift shift={closing} head={<ModeHead title="Kết ca" tone="tra" where={loc.ten} onBack={back} />} onDone={back} />;
+  if (loc && mode !== "home") return <AreaMode khu={loc} mode={mode} onBack={back} />;
   return (
     <div className="page page-flow">
       <header className="page-head">
         <h1>Thao tác theo khu</h1>
-        <p>Chọn khu để nhận hàng, bán, chuyển hoặc trả về kho tổng. Bán tại sảnh trừ thẳng tồn kho tổng.</p>
+        <p>Chọn khu để xếp nhân viên vào ca, nhận hàng, bán, chuyển hoặc trả về kho tổng. Bán tại sảnh trừ thẳng tồn kho tổng.</p>
       </header>
       <Chips label="Khu" value={id} onChange={setId} options={locs.map((l) => ({ value: l.id, label: l.loai === "KHO_TONG" ? "Sảnh (bán từ kho tổng)" : l.ten }))} />
       {loc ? (
         <>
+          {loc.loai === "KHU_LAU" && <AreaShift key={`${loc.id}-${tick}`} khu={loc} onClose={setClosing} />}
           <ActionGrid actions={loc.loai === "KHO_TONG" ? ["ban"] : ["ban", "nhap", "chuyen", "tra"]} onPick={setMode} />
           <LocationStock loc={loc} tick={tick} />
+          {loc.loai === "KHU_LAU" && <ShiftHistory khuId={loc.id} tick={tick} />}
         </>
       ) : <Empty>Chọn một khu ở trên để bắt đầu.</Empty>}
     </div>
+  );
+}
+
+/** Tick boxes to choose the employees of a shift (staff rotate by day or week). */
+function EmployeePicker({ value, onChange }: { value: number[]; onChange: (v: number[]) => void }) {
+  const { employees } = useApp();
+  return (
+    <div className="chips" role="group" aria-label="Nhân viên trong ca">
+      {employees.filter((e) => e.dang_hoat_dong).map((e) => {
+        const on = value.includes(e.id);
+        return (
+          <button key={e.id} type="button" role="checkbox" aria-checked={on} className={on ? "chip is-on" : "chip"}
+            onClick={() => onChange(on ? value.filter((x) => x !== e.id) : [...value, e.id])}>
+            {e.ten}<small>{e.ma_nv}</small>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function AreaShift({ khu, onClose }: { khu: Location; onClose: (shift: Row) => void }) {
+  const { can } = useApp();
+  const manage = can("ca.chot_khac");
+  const shift = useLoad(() => call<Row | null>("ca.khu", { khu_id: khu.id }), [khu.id]);
+  const [pick, setPick] = useState<number[]>([]);
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const s = shift.data;
+  const run = async (f: () => Promise<unknown>, msg: string) => {
+    setBusy(true);
+    try {
+      await f();
+      toast(msg);
+      setEditing(false);
+      shift.reload();
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (shift.loading && !s) return <section className="panel"><Empty>Đang tải ca…</Empty></section>;
+  if (!s) {
+    return (
+      <section className="panel">
+        <div className="panel-head">
+          <h2>Ca hôm nay · {weekday(today())}</h2>
+          <p className="muted">{khu.ten} chưa có ca đang mở.{manage ? " Chọn nhân viên làm ca rồi bấm Mở ca." : ""}</p>
+        </div>
+        {manage && (
+          <>
+            <EmployeePicker value={pick} onChange={setPick} />
+            <button className="btn btn-primary" disabled={!pick.length || busy}
+              onClick={() => run(() => call("ca.open", { khu_id: khu.id, employee_ids: pick }), `Đã mở ca tại ${khu.ten}`)}>
+              Mở ca ({pick.length} nhân viên)
+            </button>
+          </>
+        )}
+      </section>
+    );
+  }
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h2>Ca đang mở · {weekday(s.ngay)}</h2>
+        <p className="muted">Mở lúc {time(s.thoi_gian_bat_dau)} · Nhân viên: <b>{memberNames(s)}</b></p>
+        {s.ngay < today() && <p className="warn">Ca này mở từ ngày {day(s.ngay)} và chưa kết.</p>}
+      </div>
+      {manage && (
+        <div className="row">
+          <button className="btn" onClick={() => { setPick((s.members as Row[]).map((m) => m.id)); setEditing(true); }}>Đổi nhân viên trong ca</button>
+          <button className="btn btn-primary tone-ketca" onClick={() => onClose(s)}>Kết ca</button>
+        </div>
+      )}
+      <Sheet open={editing} onClose={() => setEditing(false)} title={`Nhân viên ca · ${khu.ten}`}>
+        <div className="confirm-body">
+          <p className="muted">Chọn những người đang làm ca này. Nhân viên đang ở ca khác phải được kết ca hoặc bỏ khỏi ca đó trước.</p>
+          <EmployeePicker value={pick} onChange={setPick} />
+          <button className="btn btn-primary btn-xl" disabled={!pick.length || busy}
+            onClick={() => run(() => call("ca.thanh_vien", { shift_id: s.id, employee_ids: pick }), "Đã cập nhật nhân viên trong ca")}>
+            Lưu
+          </button>
+        </div>
+      </Sheet>
+    </section>
+  );
+}
+
+/** Shifts of the last 14 days: date, staff, opened / closed time. */
+function ShiftHistory({ khuId, tick }: { khuId: number; tick: number }) {
+  const list = useLoad(() => rows("ca.list", { khu_id: khuId, from: today(13), to: today() }), [khuId, tick]);
+  return (
+    <section className="panel">
+      <h2>Lịch sử ca (14 ngày)</h2>
+      {list.loading ? <Empty>Đang tải…</Empty> : !list.data?.length ? <Empty>Chưa có ca nào.</Empty> : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead><tr><th>Nhân viên</th><th>Ngày</th><th>Mở ca</th><th>Kết ca</th></tr></thead>
+            <tbody>
+              {list.data.map((r) => (
+                <tr key={r.id}>
+                  <td>{memberNames(r)}</td>
+                  <td>{day(r.ngay)}</td>
+                  <td>{time(r.thoi_gian_bat_dau)}</td>
+                  <td>{r.thoi_gian_ket_thuc ? `${time(r.thoi_gian_ket_thuc)} · ${new Date(r.thoi_gian_ket_thuc).toLocaleDateString("vi-VN")}` : <b className="pos">Đang mở</b>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -427,7 +563,8 @@ export function DieuChinhPage() {
         <span className="field-label">Loại</span>
         <Chips label="Loại điều chỉnh" value={kind} onChange={setKind} options={ADJ} />
       </div>
-      {kind === "mat" && (
+      {kind === "mat" && loc?.loai === "KHU_LAU" && <p className="lead">Thất thoát tại khu được ghi cho <b>{loc.ten}</b> đền hàng.</p>}
+      {kind === "mat" && loc?.loai !== "KHU_LAU" && (
         <Field label="Nhân viên chịu trách nhiệm">
           <select className="input" value={emp} onChange={(e) => setEmp(e.target.value)}>
             <option value="">Chọn nhân viên</option>
@@ -438,10 +575,10 @@ export function DieuChinhPage() {
       {locId ? (
         <QuickEntry key={`${locId}-${kind}`} tone={kind === "mat" ? "mat" : "chinh"} sourceId={locId} limited={kind !== "tang" && !loc?.cho_phep_ton_am}
           requireNote notePlaceholder="Lý do (bắt buộc)" actionLabel={kind === "mat" ? "Ghi thất thoát" : "Ghi điều chỉnh"} doneLabel="Đã ghi"
-          blockedReason={kind === "mat" && !emp ? "Chọn nhân viên chịu trách nhiệm." : null}
+          blockedReason={kind === "mat" && loc?.loai !== "KHU_LAU" && !emp ? "Chọn nhân viên chịu trách nhiệm." : null}
           onSubmit={(items, note, rid) => post(
             kind === "mat"
-              ? { loai_phieu: "THAT_THOAT", tu_vi_tri: locId, employee_id: Number(emp), items, ghi_chu: note }
+              ? { loai_phieu: "THAT_THOAT", tu_vi_tri: locId, employee_id: loc?.loai === "KHU_LAU" ? null : Number(emp), items, ghi_chu: note }
               : { loai_phieu: "DIEU_CHINH", [kind === "tang" ? "den_vi_tri" : "tu_vi_tri"]: locId, items, ghi_chu: note },
             rid,
           )} />
@@ -460,6 +597,11 @@ export function KiemKePage() {
   const [tick, setTick] = useState(0);
   const stock = useLoad(() => (locId ? rows("kho.stock", { location_id: locId }) : Promise.resolve([])), [locId, tick]);
   const loc = locations.find((l) => l.id === locId);
+  const isKhu = loc?.loai === "KHU_LAU";
+  const shiftsToday = useLoad(() => (isKhu ? rows("ca.list", { khu_id: locId, from: today(), to: today() }) : Promise.resolve([])), [locId]);
+  const staffToday = [...new Set((shiftsToday.data ?? []).flatMap((s) => (s.members as Row[]).map((m) => m.ten)))].join(", ");
+  // areas first: the end-of-day count is done area by area
+  const places = locations.filter((l) => l.dang_hoat_dong).sort((a, b) => (a.loai === b.loai ? a.ten.localeCompare(b.ten, "vi") : a.loai === "KHU_LAU" ? -1 : 1));
   useEffect(() => {
     setCounts(new Map());
     setEmp(loc?.loai === "KHO_TONG" && user.employee_id ? String(user.employee_id) : "");
@@ -471,7 +613,7 @@ export function KiemKePage() {
     try {
       const r = await call<Row>("kiemke.ghi", {
         location_id: locId,
-        employee_id: emp ? Number(emp) : null,
+        employee_id: !isKhu && emp ? Number(emp) : null,
         items: [...counts].map(([product_id, q]) => ({ product_id, so_luong_thuc_te: q })),
       });
       const lost = round3((r.reconciled as Row[]).reduce((s, x) => s + x.that_thoat, 0));
@@ -487,17 +629,18 @@ export function KiemKePage() {
   return (
     <div className="page page-flow">
       <header className="page-head">
-        <h1>Kiểm kê cuối ngày</h1>
-        <p>Chỉ những dòng đã đếm mới được ghi. Thiếu sẽ thành thất thoát của nhân viên chịu trách nhiệm.</p>
+        <h1>Kiểm kê cuối ngày theo khu</h1>
+        <p>{weekday(today())}. Chỉ những dòng đã đếm mới được ghi. Hàng thiếu ở khu được ghi cho khu đền hàng; ở kho tổng ghi cho nhân viên chịu trách nhiệm.</p>
       </header>
       <div className="field">
-        <span className="field-label">Vị trí kiểm kê</span>
-        <Chips label="Vị trí" value={locId} onChange={setLocId} options={locations.filter((l) => l.dang_hoat_dong).map((l) => ({ value: l.id, label: l.ten }))} />
+        <span className="field-label">Khu kiểm kê</span>
+        <Chips label="Vị trí" value={locId} onChange={setLocId} options={places.map((l) => ({ value: l.id, label: l.ten }))} />
       </div>
-      {locId && (
+      {isKhu && <p className="lead">Thiếu hàng sẽ ghi cho <b>{loc!.ten}</b> đền. Nhân viên làm ca hôm nay: <b>{staffToday || "chưa có ca"}</b>.</p>}
+      {locId && !isKhu && (
         <Field label="Nhân viên chịu trách nhiệm">
           <select className="input" value={emp} onChange={(e) => setEmp(e.target.value)}>
-            <option value="">{loc?.loai === "KHU_LAU" ? "Nhân viên ca đang mở tại khu" : "Chọn nhân viên"}</option>
+            <option value="">Chọn nhân viên</option>
             {employees.filter((e) => e.dang_hoat_dong).map((e) => <option key={e.id} value={e.id}>{e.ma_nv} · {e.ten}</option>)}
           </select>
         </Field>

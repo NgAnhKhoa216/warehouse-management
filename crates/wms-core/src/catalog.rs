@@ -94,6 +94,9 @@ pub struct LocationInput {
     pub cho_phep_ton_am: bool,
     #[serde(default)]
     pub dang_hoat_dong: Option<bool>,
+    /// Only on create: KHU_LAU (default) or CHI_NHANH (another branch we borrow from / lend to).
+    #[serde(default)]
+    pub loai: Option<String>,
 }
 
 pub async fn save_location(pool: &PgPool, user: &CurrentUser, l: LocationInput) -> AppResult<Value> {
@@ -134,8 +137,13 @@ pub async fn save_location(pool: &PgPool, user: &CurrentUser, l: LocationInput) 
                 .await?;
             id
         }
-        None => sqlx::query_scalar("INSERT INTO locations (ten, loai, cho_phep_ton_am) VALUES ($1, 'KHU_LAU', $2) RETURNING id")
+        None => sqlx::query_scalar("INSERT INTO locations (ten, loai, cho_phep_ton_am) VALUES ($1, $2, $3) RETURNING id")
             .bind(&ten)
+            .bind(match l.loai.as_deref() {
+                None | Some("KHU_LAU") => "KHU_LAU",
+                Some("CHI_NHANH") => "CHI_NHANH",
+                Some(_) => return Err(validation("Loại vị trí không hợp lệ")),
+            })
             .bind(l.cho_phep_ton_am)
             .fetch_one(pool)
             .await?,

@@ -213,11 +213,13 @@ async fn closing_a_shift_books_losses_and_returns_everything(pool: PgPool) {
     let e = rpc_err(&ctx, "kho.post", json!({"loai_phieu": "BAN_RA", "tu_vi_tri": s.khu_a, "shift_id": shift_id, "items": [{"product_id": s.nuoc, "so_luong": 1}]})).await;
     assert!(e.to_string().contains("Ca đã chốt"), "{e}");
 
-    // the loss is owed by the employee until paid
+    // the loss is owed by the area (khu đền hàng) until paid; the list names who worked there that day
     let open = rpc(&ctx, "denhang.list", json!({})).await;
     let items = open.as_array().unwrap();
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["employee_id"].as_i64(), Some(s.nv1));
+    assert_eq!(items[0]["location_id"].as_i64(), Some(s.khu_a));
+    assert!(items[0]["employee_id"].is_null());
+    assert_eq!(items[0]["nhan_vien_ca"], "An");
     assert_eq!(items[0]["so_luong"], 2.0);
     let id = items[0]["id"].clone();
     rpc(&ctx, "denhang.update", json!({"id": id, "so_tien": 10000})).await;
@@ -396,5 +398,88 @@ async fn backup_and_restore_roundtrip(pool: PgPool) {
     let changed: i64 = sqlx::query_scalar("SELECT count(*) FROM products WHERE ten_hang = 'CHANGED'").fetch_one(&p2).await.unwrap();
     assert_eq!(changed, 0);
     assert_eq!(count(p2).await, before);
+    assert_integrity(&ctx).await;
+}
+
+#[sqlx::test(migrator = "wms_core::db::MIGRATOR")]
+async fn managers_pick_the_employees_of_a_shift(pool: PgPool) {
+    let ctx = ctx_for(&pool).await;
+    let s = shop(&ctx).await;
+    // admin (manager) opens Khu A for An and Bình together
+    let r = rpc(&ctx, "ca.open", json!({"khu_id": s.khu_a, "employee_ids": [s.nv1, s.nv2], "items": [{"product_id": s.nuoc, "so_luong": 10}]})).await;
+    let shift_id = r["shift_id"].as_i64().unwrap();
+    let sh = rpc(&ctx, "ca.khu", json!({"khu_id": s.khu_a})).await;
+    assert_eq!(sh["members"].as_array().unwrap().len(), 2);
+    assert!(sh["ngay"].is_string() && sh["thoi_gian_bat_dau"].is_string());
+    // both members work in it and their sales are booked to themselves
+    for (u, e) in [("nvan", s.nv1), ("binh", s.nv2)] {
+        login(&ctx, u, "Moi12345").await;
+        assert_eq!(rpc(&ctx, "ca.current", json!({})).await["id"].as_i64(), Some(shift_id));
+        rpc(&ctx, "kho.post", json!({"loai_phieu": "BAN_RA", "tu_vi_tri": s.khu_a, "items": [{"product_id": s.nuoc, "so_luong": 1}]})).await;
+        let last: Option<i64> = sqlx::query_scalar("SELECT employee_id FROM vouchers ORDER BY id DESC LIMIT 1").fetch_one(&pool).await.unwrap();
+        assert_eq!(last, Some(e));
+        // nobody can be in two shifts
+        let err = rpc_err(&ctx, "ca.open", json!({"khu_id": s.khu_b})).await;
+        assert!(err.to_string().contains("Bạn đang có ca chưa kết"), "{err}");
+        // staff cannot pick employees
+        assert!(matches!(rpc_err(&ctx, "ca.open", json!({"khu_id": s.khu_b, "employee_ids": [e]})).await, AppError::Forbidden(_)));
+    }
+    login(&ctx, "admin", "Admin1234").await;
+    let err = rpc_err(&ctx, "ca.open", json!({"khu_id": s.khu_b, "employee_ids": [s.nv2]})).await;
+    assert!(err.to_string().contains("Bình đang có ca chưa kết tại Khu A"), "{err}");
+    // rotate: Bình leaves, so she can take Khu B
+    rpc(&ctx, "ca.thanh_vien", json!({"shift_id": shift_id, "employee_ids": [s.nv1]})).await;
+    rpc(&ctx, "ca.open", json!({"khu_id": s.khu_b, "employee_ids": [s.nv2]})).await;
+    assert!(matches!(rpc_err(&ctx, "ca.thanh_vien", json!({"shift_id": shift_id, "employee_ids": []})).await, AppError::Validation(_)));
+
+    // end-of-day count of the area without naming anyone: the area owes the shortage
+    rpc(&ctx, "kiemke.ghi", json!({"location_id": s.khu_a, "items": [{"product_id": s.nuoc, "so_luong_thuc_te": 7}]})).await;
+    let owed = rpc(&ctx, "denhang.list", json!({})).await;
+    assert_eq!(owed[0]["location_id"].as_i64(), Some(s.khu_a));
+    assert_eq!(owed[0]["so_luong"], 1.0);
+    // a manager closes An's shift for him
+    rpc(&ctx, "ca.close", json!({"shift_id": shift_id})).await;
+    let list = rpc(&ctx, "ca.list", json!({})).await;
+    let closed = list.as_array().unwrap().iter().find(|x| x["id"].as_i64() == Some(shift_id)).unwrap();
+    assert_eq!(closed["da_chot"], true);
+    assert!(closed["thoi_gian_ket_thuc"].is_string());
+    // manual compensation for an area
+    rpc(&ctx, "denhang.add", json!({"location_id": s.khu_b, "noi_dung": "vỡ 1 ly"})).await;
+    assert!(matches!(rpc_err(&ctx, "denhang.add", json!({"noi_dung": "x"})).await, AppError::Validation(_)));
+    assert_integrity(&ctx).await;
+}
+
+#[sqlx::test(migrator = "wms_core::db::MIGRATOR")]
+async fn borrowing_and_lending_between_branches(pool: PgPool) {
+    let ctx = ctx_for(&pool).await;
+    let s = shop(&ctx).await;
+    let q1 = rpc(&ctx, "danhmuc.save_location", json!({"ten": "Chi nhánh Q1", "loai": "CHI_NHANH"})).await["id"].as_i64().unwrap();
+    let post = |t: &str, tu: i64, den: i64, q: i64| json!({"loai_phieu": t, "tu_vi_tri": tu, "den_vi_tri": den, "items": [{"product_id": s.nuoc, "so_luong": q}]});
+    // borrow 30 from Q1, give back 10 → we still owe 20
+    rpc(&ctx, "kho.post", post("MUON_VAO", q1, s.kho, 30)).await;
+    rpc(&ctx, "kho.post", post("TRA_MUON", s.kho, q1, 10)).await;
+    assert_eq!(bal(&pool, s.nuoc, s.kho).await, 120.0);
+    assert_eq!(bal(&pool, s.nuoc, q1).await, -20.0);
+    // lend 50, 5 come back → net they owe us 25
+    rpc(&ctx, "kho.post", post("CHO_MUON", s.kho, q1, 50)).await;
+    rpc(&ctx, "kho.post", post("NHAN_TRA", q1, s.kho, 5)).await;
+    assert_eq!(bal(&pool, s.nuoc, q1).await, 25.0);
+    // cannot lend more than the central warehouse has
+    assert!(matches!(rpc_err(&ctx, "kho.post", post("CHO_MUON", s.kho, q1, 1000)).await, AppError::InsufficientStock(_)));
+    // branches only appear in borrow/lend vouchers and not in the stock matrix
+    let e = rpc_err(&ctx, "kho.post", json!({"loai_phieu": "BAN_RA", "tu_vi_tri": q1, "items": [{"product_id": s.nuoc, "so_luong": 1}]})).await;
+    assert!(e.to_string().contains("chỉ dùng trong phiếu mượn/trả"), "{e}");
+    assert!(matches!(rpc_err(&ctx, "kho.post", post("MUON_VAO", s.khu_a, s.kho, 1)).await, AppError::Validation(_)));
+    let all = rpc(&ctx, "kho.stock", json!({})).await;
+    assert!(all.as_array().unwrap().iter().all(|r| r["location_id"].as_i64() != Some(q1)));
+    assert_eq!(rpc(&ctx, "kho.stock", json!({"location_id": q1})).await[0]["so_luong_ton"], 25.0);
+    // reconciliation of the central warehouse accounts for it
+    let rec = rpc(&ctx, "baocao.doi_chieu", json!({"location_id": s.kho})).await;
+    let w = rec.as_array().unwrap().iter().find(|x| x["product_id"] == s.nuoc).unwrap();
+    assert_eq!((w["muon_tra"].as_f64(), w["ton_ly_thuyet"].as_f64()), (Some(-25.0), Some(75.0)));
+    // staff cannot borrow
+    login(&ctx, "nvan", "Moi12345").await;
+    assert!(matches!(rpc_err(&ctx, "kho.post", post("MUON_VAO", q1, s.kho, 1)).await, AppError::Forbidden(_)));
+    login(&ctx, "admin", "Admin1234").await;
     assert_integrity(&ctx).await;
 }

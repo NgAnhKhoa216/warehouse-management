@@ -174,7 +174,7 @@ function Losses() {
   );
 }
 
-const MOVE_KEYS = ["ton_dau", "nhap", "xuat", "ban", "tra", "luan_chuyen_vao", "luan_chuyen_ra", "that_thoat", "dieu_chinh"];
+const MOVE_KEYS = ["ton_dau", "nhap", "xuat", "ban", "tra", "luan_chuyen_vao", "luan_chuyen_ra", "that_thoat", "dieu_chinh", "muon_tra"];
 
 function Reconcile() {
   const { locations } = useApp();
@@ -188,14 +188,14 @@ function Reconcile() {
     <>
       <DateRange from={from} to={to} onChange={(f, t) => setRange([f, t])} />
       <LocationChips value={loc} onChange={setLoc} />
-      <p className="lead formula">Tồn đầu + Nhập − Xuất − Bán − Trả ± Luân chuyển − Thất thoát ± Điều chỉnh = Tồn lý thuyết</p>
+      <p className="lead formula">Tồn đầu + Nhập − Xuất − Bán − Trả ± Luân chuyển − Thất thoát ± Điều chỉnh ± Mượn/trả chi nhánh = Tồn lý thuyết</p>
       {d.loading ? <Empty>Đang tải…</Empty> : !d.data?.length ? <Empty>Không có phát sinh.</Empty> : (
         <div className="table-wrap">
           <table className="table table-recon">
             <thead>
               <tr>
                 <th>Sản phẩm</th>
-                {["Tồn đầu", "Nhập", "Xuất", "Bán", "Trả", "LC ±", "Thất thoát", "Điều chỉnh", "Lý thuyết", "Kiểm kê: hệ thống → đếm"].map((h) => <th key={h} className="num">{h}</th>)}
+                {["Tồn đầu", "Nhập", "Xuất", "Bán", "Trả", "LC ±", "Thất thoát", "Điều chỉnh", "Mượn/trả ±", "Lý thuyết", "Kiểm kê: hệ thống → đếm"].map((h) => <th key={h} className="num">{h}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -210,6 +210,7 @@ function Reconcile() {
                   <td className="num">{fmt(r.luan_chuyen_vao - r.luan_chuyen_ra)}</td>
                   <td className={`num ${r.that_thoat ? "neg" : ""}`}>{fmt(r.that_thoat)}</td>
                   <td className="num">{fmt(r.dieu_chinh)}</td>
+                  <td className="num">{fmt(r.muon_tra)}</td>
                   <td className="num"><b>{fmt(r.ton_ly_thuyet)}</b></td>
                   <td className="num">
                     {r.kiem_ke ? (
