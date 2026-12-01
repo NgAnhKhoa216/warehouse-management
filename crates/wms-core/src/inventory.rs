@@ -1,10 +1,11 @@
 //! Inventory ledger engine. This is the ONLY code that changes `inventory_balances`.
 //!
 //! Every posting runs inside one PostgreSQL transaction:
-//!   1. `lock_products` takes transaction-scoped advisory locks on every product touched,
-//!      in sorted order (no deadlocks between documents touching the same products);
-//!   2. balance rows are read `FOR UPDATE` and modified;
-//!   3. each change appends a row to `inventory_transactions` with the resulting balance.
+//! 1. `lock_products` takes transaction-scoped advisory locks on every product touched,
+//!    in sorted order (no deadlocks between documents touching the same products);
+//! 2. balance rows are read `FOR UPDATE` and modified;
+//! 3. each change appends a row to `inventory_transactions` with the resulting balance.
+//!
 //! If any step fails the whole document posting rolls back.
 
 use chrono::NaiveDate;

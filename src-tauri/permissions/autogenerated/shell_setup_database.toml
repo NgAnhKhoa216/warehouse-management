@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shell-setup-database"
+description = "Enables the shell_setup_database command without any pre-configured scope."
+commands.allow = ["shell_setup_database"]
+
+[[permission]]
+identifier = "deny-shell-setup-database"
+description = "Denies the shell_setup_database command without any pre-configured scope."
+commands.deny = ["shell_setup_database"]

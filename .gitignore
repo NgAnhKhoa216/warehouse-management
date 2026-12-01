@@ -5,9 +5,11 @@ src-tauri/target/
 src-tauri/gen/
 installer/postgres/*.zip
 installer/postgres/pgsql/
-src-tauri/resources/pgsql/
+src-tauri/resources/pgsql/*
+!src-tauri/resources/pgsql/.keep
 .env
 *.wmsbak
 *.partial
 test-results/
 playwright-report/
+*.tsbuildinfo

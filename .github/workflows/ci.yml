@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      postgres_version:
+        description: "EDB PostgreSQL Windows binaries version to bundle"
+        default: "16.9-1"
+
+env:
+  CARGO_TERM_COLOR: always
+  PG_BINARIES_VERSION: ${{ inputs.postgres_version || '16.9-1' }}
+
+jobs:
+  test:
+    name: Tests (Linux, PostgreSQL 16)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: PostgreSQL client tools (pg_dump/pg_restore for backup tests)
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update && sudo apt-get install -y postgresql-client-16
+          echo "WMS_PG_BIN_DIR=/usr/lib/postgresql/16/bin" >> "$GITHUB_ENV"
+      - run: cargo clippy -p wms-core --all-targets --features dev-server -- -D warnings
+      - run: cargo test -p wms-core
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  windows:
+    name: Windows installer (NSIS + MSI)
+    runs-on: windows-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Check PowerShell scripts parse
+        shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem installer/scripts/*.ps1) {
+            $errs = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errs) | Out-Null
+            if ($errs) { $errs | Format-List; throw "Parse errors in $($f.Name)" }
+          }
+
+      - name: Download and prune PostgreSQL binaries
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\pgsql.zip"
+          Invoke-WebRequest "https://get.enterprisedb.com/postgresql/postgresql-$env:PG_BINARIES_VERSION-windows-x64-binaries.zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\pg"
+          $src = "$env:RUNNER_TEMP\pg\pgsql"
+          foreach ($d in "pgAdmin 4", "doc", "include", "StackBuilder", "symbols") { Remove-Item -Recurse -Force (Join-Path $src $d) -ErrorAction SilentlyContinue }
+          Copy-Item -Recurse -Force "$src\*" src-tauri/resources/pgsql/
+          Get-ChildItem src-tauri/resources/pgsql/bin/postgres.exe
+
+      - name: Build installers
+        run: npx tauri build
+
+      - name: Build wms-cli
+        run: cargo build --release -p wms-core --bin wms-cli
+
+      - name: Silent install smoke test
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/S" -Wait
+          Get-Content "$env:ProgramData\WarehouseManagement\logs\setup-postgres.log" -Tail 20
+          $svc = Get-Service WMS-PostgreSQL
+          if ($svc.Status -ne "Running") { throw "service not running" }
+          ./target/release/wms-cli.exe health --config "$env:ProgramData\WarehouseManagement\config\database.json"
+          if ($LASTEXITCODE -ne 0) { throw "health failed" }
+          ./target/release/wms-cli.exe migrate --config "$env:ProgramData\WarehouseManagement\config\database.json"
+          ./target/release/wms-cli.exe backup --config "$env:ProgramData\WarehouseManagement\config\database.json" "$env:RUNNER_TEMP\ci.wmsbak"
+          if ($LASTEXITCODE -ne 0) { throw "backup failed" }
+          # The app role must not be a superuser.
+          $cfg = Get-Content "$env:ProgramData\WarehouseManagement\config\database.json" | ConvertFrom-Json
+          $env:PGPASSWORD = $cfg.password
+          $su = & "$($cfg.pg_bin_dir)\psql.exe" -h 127.0.0.1 -p $cfg.port -U $cfg.username -d $cfg.database -tAc "select rolsuper from pg_roles where rolname = current_user"
+          if ($su -ne "f") { throw "app role is superuser: $su" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/msi/*.msi
+            target/release/wms-cli.exe

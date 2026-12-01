@@ -111,9 +111,9 @@ pub async fn backup_cmd(pool: &PgPool, cfg: &DbConfig, user: &CurrentUser, targe
     Ok(info)
 }
 
-/// Restores a dump over the current database:
-///  1. validates the file, 2. takes a safety backup next to it, 3. runs pg_restore
-///  --clean in a single transaction (all-or-nothing). Caller must run migrations afterwards.
+/// Restores a dump over the current database: validates the file, takes a safety backup
+/// next to it, then runs `pg_restore --clean` in a single transaction (all-or-nothing).
+/// Caller must run migrations afterwards.
 pub async fn restore(pool: &PgPool, cfg: &DbConfig, user: &CurrentUser, file: &Path, safety_dir: &Path) -> AppResult<String> {
     validate(cfg, file).await?;
     let safety = safety_dir.join(default_file_name("pre-restore"));
