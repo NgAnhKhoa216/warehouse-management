@@ -2,9 +2,8 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{PgPool, Postgres, QueryBuilder};
-use uuid::Uuid;
 
-use crate::error::{validation, AppResult};
+use crate::error::AppResult;
 
 #[derive(Deserialize, Default, Clone)]
 #[serde(default)]
@@ -14,16 +13,8 @@ pub struct ListParams {
     pub search: Option<String>,
     pub sort: Option<String>,
     pub dir: Option<String>,
-    pub status: Option<String>,
-    pub category_id: Option<Uuid>,
-    pub warehouse_id: Option<Uuid>,
-    pub location_id: Option<Uuid>,
-    pub product_id: Option<Uuid>,
-    pub supplier_id: Option<Uuid>,
-    pub stock_status: Option<String>,
     pub date_from: Option<NaiveDate>,
     pub date_to: Option<NaiveDate>,
-    pub txn_type: Option<String>,
     /// Export / print: return every row (capped) instead of one page.
     pub all: Option<bool>,
 }
@@ -72,26 +63,7 @@ pub struct Page {
     pub page_size: i64,
 }
 
-/// Runs a paginated query. `from_where` appends `FROM ... WHERE ...` (with binds) to the builder;
-/// it is called twice (count + data). Rows are returned as JSON objects.
-pub async fn paged<F>(pool: &PgPool, select: &str, from_where: F, order_by: &str, p: &ListParams) -> AppResult<Page>
-where
-    F: Fn(&mut QueryBuilder<'_, Postgres>),
-{
-    let mut count = QueryBuilder::new("SELECT count(*) ");
-    from_where(&mut count);
-    let total: i64 = count.build_query_scalar().fetch_one(pool).await?;
-
-    let mut q = QueryBuilder::new("SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT ");
-    q.push(select).push(" ");
-    from_where(&mut q);
-    q.push(" ORDER BY ").push(order_by);
-    q.push(" LIMIT ").push_bind(p.limit()).push(" OFFSET ").push_bind(p.offset()).push(") t");
-    let items: Value = q.build_query_scalar().fetch_one(pool).await?;
-    Ok(Page { items, total, page: p.page.unwrap_or(1).max(1), page_size: p.limit() })
-}
-
-/// Like `paged`, but `inner` pushes a complete SELECT (may contain GROUP BY); it is wrapped
+/// `inner` pushes a complete SELECT (may contain GROUP BY); it is wrapped
 /// as a subquery so totals count result rows. Sort keys refer to the inner select's column names.
 pub async fn paged_inner<F>(pool: &PgPool, inner: F, order_by: &str, p: &ListParams) -> AppResult<Page>
 where
@@ -110,49 +82,6 @@ where
     Ok(Page { items, total, page: p.page.unwrap_or(1).max(1), page_size: p.limit() })
 }
 
-/// Fetches a single row as JSON (`None` when not found).
-pub async fn one_json(pool: &PgPool, sql: &str, id: Uuid) -> AppResult<Option<Value>> {
-    let wrapped = format!("SELECT row_to_json(t) FROM ({sql}) t");
-    Ok(sqlx::query_scalar(&wrapped).bind(id).fetch_optional(pool).await?)
-}
-
-pub async fn list_json(pool: &PgPool, sql: &str, id: Uuid) -> AppResult<Value> {
-    let wrapped = format!("SELECT COALESCE(json_agg(t), '[]'::json) FROM ({sql}) t");
-    Ok(sqlx::query_scalar(&wrapped).bind(id).fetch_one(pool).await?)
-}
-
-pub fn required(field: &str, v: &str) -> AppResult<String> {
-    let t = v.trim();
-    if t.is_empty() {
-        return Err(validation(format!("{field} is required")));
-    }
-    if t.len() > 200 {
-        return Err(validation(format!("{field} is too long")));
-    }
-    Ok(t.to_string())
-}
-
-pub fn code(field: &str, v: &str) -> AppResult<String> {
-    let t = required(field, v)?.to_uppercase();
-    if t.len() > 50 || !t.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) {
-        return Err(validation(format!("{field} may only contain letters, digits and - _ . / (max 50)")));
-    }
-    Ok(t)
-}
-
-pub fn opt(v: &Option<String>) -> Option<String> {
-    v.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(String::from)
-}
-
-pub fn status(v: &Option<String>, allowed: &[&str], default: &str) -> AppResult<String> {
-    let s = v.as_deref().unwrap_or(default).to_uppercase();
-    if allowed.contains(&s.as_str()) {
-        Ok(s)
-    } else {
-        Err(validation(format!("Invalid status '{s}'")))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,10 +96,5 @@ mod tests {
         assert_eq!(p.order_by(&[("name", "p.name")], "p.sku"), "p.sku");
         let p = ListParams { sort: Some("name".into()), dir: Some("desc".into()), ..Default::default() };
         assert_eq!(p.order_by(&[("name", "p.name")], "p.sku"), "p.name DESC NULLS LAST, p.sku");
-    }
-    #[test]
-    fn code_validation() {
-        assert_eq!(code("Code", " wh-01 ").unwrap(), "WH-01");
-        assert!(code("Code", "a b").is_err());
     }
 }

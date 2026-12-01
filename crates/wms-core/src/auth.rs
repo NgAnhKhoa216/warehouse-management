@@ -17,6 +17,9 @@ pub struct CurrentUser {
     pub username: String,
     pub full_name: String,
     pub must_change_password: bool,
+    pub employee_id: Option<i64>,
+    /// Main role code (ADMIN, THU_KHO, QUAN_LY, NHAN_VIEN); the UI picks its start page from it.
+    pub role: Option<String>,
     pub roles: Vec<String>,
     pub permissions: BTreeSet<String>,
 }
@@ -66,13 +69,14 @@ pub fn validate_password_strength(password: &str) -> AppResult<()> {
 
 /// Loads a user with roles and effective permissions. Returns None for inactive or missing users.
 pub async fn load_user(pool: &PgPool, user_id: Uuid) -> AppResult<Option<CurrentUser>> {
-    let row: Option<(Uuid, String, String, bool, bool)> = sqlx::query_as(
-        "SELECT id, username, full_name, must_change_password, is_active FROM users WHERE id = $1",
+    let row: Option<(Uuid, String, String, bool, bool, Option<i64>)> = sqlx::query_as(
+        "SELECT u.id, u.username, COALESCE(e.ten, u.full_name), u.must_change_password, u.is_active AND COALESCE(e.dang_hoat_dong, true), u.employee_id
+         FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE u.id = $1",
     )
     .bind(user_id)
     .fetch_optional(pool)
     .await?;
-    let Some((id, username, full_name, must_change_password, is_active)) = row else { return Ok(None) };
+    let Some((id, username, full_name, must_change_password, is_active, employee_id)) = row else { return Ok(None) };
     if !is_active {
         return Ok(None);
     }
@@ -94,6 +98,8 @@ pub async fn load_user(pool: &PgPool, user_id: Uuid) -> AppResult<Option<Current
         username,
         full_name,
         must_change_password,
+        employee_id,
+        role: ["ADMIN", "QUAN_LY", "THU_KHO", "NHAN_VIEN"].iter().find(|r| roles.iter().any(|x| x == *r)).map(|r| r.to_string()),
         roles,
         permissions: permissions.into_iter().collect(),
     }))
@@ -108,7 +114,8 @@ pub struct LoginRequest {
 pub async fn login(pool: &PgPool, req: &LoginRequest) -> AppResult<CurrentUser> {
     let username = req.username.trim();
     let row: Option<(Uuid, String, bool, i32, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT id, password_hash, is_active, failed_login_count, locked_until FROM users WHERE lower(username) = lower($1)",
+        "SELECT u.id, u.password_hash, u.is_active AND COALESCE(e.dang_hoat_dong, true), u.failed_login_count, u.locked_until
+         FROM users u LEFT JOIN employees e ON e.id = u.employee_id WHERE lower(u.username) = lower($1)",
     )
     .bind(username)
     .fetch_optional(pool)

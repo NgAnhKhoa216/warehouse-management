@@ -4,7 +4,7 @@ use sqlx::{PgExecutor, PgPool};
 
 use crate::error::{validation, AppResult};
 
-pub const KEYS: &[&str] = &["company", "inventory", "backup", "security"];
+pub const KEYS: &[&str] = &["company", "backup", "security"];
 
 pub async fn get<T: DeserializeOwned + Default>(db: impl PgExecutor<'_>, key: &str) -> AppResult<T> {
     let v: Option<Value> = sqlx::query_scalar("SELECT value FROM application_settings WHERE key = $1")
@@ -53,12 +53,6 @@ impl Default for Security {
 }
 pub async fn security(pool: &PgPool) -> AppResult<Security> {
     get(pool, "security").await
-}
-
-#[derive(Deserialize, Serialize, Default)]
-#[serde(default)]
-pub struct InventorySettings {
-    pub allow_negative_stock: bool,
 }
 
 #[derive(Deserialize, Serialize, Clone, Default)]

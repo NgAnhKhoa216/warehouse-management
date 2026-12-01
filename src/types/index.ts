@@ -3,31 +3,17 @@ export type User = {
   username: string;
   full_name: string;
   must_change_password: boolean;
+  employee_id: number | null;
+  role: string | null;
   roles: string[];
   permissions: string[];
 };
-
-export type Page<T> = { items: T[]; total: number; page: number; page_size: number };
 
 // Rows come from PostgreSQL as JSON; numeric columns arrive as numbers.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Row = Record<string, any>;
 
-export type ListParams = {
-  page?: number;
-  page_size?: number;
-  search?: string;
-  sort?: string;
-  dir?: "asc" | "desc";
-  status?: string;
-  category_id?: string;
-  warehouse_id?: string;
-  location_id?: string;
-  product_id?: string;
-  supplier_id?: string;
-  stock_status?: string;
-  date_from?: string;
-  date_to?: string;
-  txn_type?: string;
-  [k: string]: unknown;
-};
+export type Product = { id: number; ma_hang: string; ten_hang: string; don_vi_tinh: string; dang_hoat_dong: boolean };
+export type Location = { id: number; ten: string; loai: "KHO_TONG" | "KHU_LAU"; cho_phep_ton_am: boolean; dang_hoat_dong: boolean };
+export type Employee = { id: number; ma_nv: string; ten: string; dang_hoat_dong: boolean; username?: string | null; role?: string | null };
+export type Line = { product_id: number; so_luong: number };

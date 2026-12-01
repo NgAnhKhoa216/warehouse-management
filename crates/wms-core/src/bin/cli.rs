@@ -59,7 +59,7 @@ async fn run(args: &[String], config: &std::path::Path) -> wms_core::AppResult<(
         }
         Some("integrity") => {
             let pool = db::connect(&cfg).await?;
-            let r = wms_core::reports::integrity_check(&pool).await?;
+            let r = wms_core::kho::integrity(&pool).await?;
             println!("{}", serde_json::to_string_pretty(&r).unwrap_or_default());
             if r["ok"] != serde_json::Value::Bool(true) {
                 std::process::exit(2);

@@ -10,110 +10,195 @@ const SHOTS = process.env.WMS_SHOTS ?? "test-results";
 const errors = [];
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+page.on("console", (m) => m.type() === "error" && errors.push(`[${cur}] ${m.text()} ${JSON.stringify(m.args().length)}`));
 page.on("pageerror", (e) => errors.push(String(e)));
-page.on("dialog", (d) => d.accept(d.defaultValue()));
 
-const step = (s) => console.log("•", s);
-const toast = async (re) => page.locator("[data-sonner-toast]").filter({ hasText: re }).first().waitFor({ timeout: 10000 });
+let cur = "";
+const step = (s) => { cur = s; console.log("•", s); };
+const toast = (re) => page.locator(".toast").filter({ hasText: re }).first().waitFor({ timeout: 10000 });
+const nav = (label) => page.locator(".nav").getByRole("button", { name: label }).click();
+const shot = (name) => page.screenshot({ path: `${SHOTS}/${name}.png` });
+const field = (label) => page.locator("label.field").filter({ hasText: label }).locator("input, select");
+const tile = (name) => page.locator(".ptile").filter({ hasText: name }).first();
+const slip = () => page.locator(".qe-slip");
+
+async function login(user, pass) {
+  await page.getByText("Đăng nhập để bắt đầu").waitFor();
+  await field("Tên đăng nhập").fill(user);
+  await field("Mật khẩu").fill(pass);
+  await page.getByRole("button", { name: "Đăng nhập" }).click();
+}
+async function logout() {
+  await page.locator(".nav-user").getByRole("button", { name: "Đăng xuất" }).click();
+}
+async function firstLogin(user) {
+  await login(user, "kho12345");
+  await page.getByText("Đặt mật khẩu mới").first().waitFor();
+  await field("Mật khẩu tạm thời").fill("kho12345");
+  await field("Mật khẩu mới (ít nhất").fill("Moi12345");
+  await field("Nhập lại mật khẩu mới").fill("Moi12345");
+  await page.getByRole("button", { name: "Đổi mật khẩu" }).click();
+  await page.locator(".nav").waitFor();
+}
+/** Taps a product tile, types the quantity on the numpad and adds it to the slip. */
+async function pick(name, qty) {
+  await tile(name).click();
+  for (const ch of String(qty)) await page.locator(".numpad").getByRole("button", { name: ch, exact: true }).click();
+  await page.locator(".sheet").getByRole("button", { name: /Thêm vào phiếu|Cập nhật/ }).click();
+}
 
 try {
   step("first-run setup");
   await page.goto(BASE);
   await page.getByText("Thiết lập lần đầu").waitFor();
-  const inputs = page.locator("form input");
-  await inputs.nth(0).fill("Công ty TNHH Demo");
-  await inputs.nth(1).fill("Quản Trị");
-  await inputs.nth(2).fill("admin");
-  await inputs.nth(3).fill("Admin1234");
-  await inputs.nth(4).fill("Admin1234");
+  await field("Tên chi nhánh").fill("Chi nhánh Demo");
+  await field("Họ tên").fill("Quản Trị");
+  await field("Tên đăng nhập").fill("admin");
+  await field("Mật khẩu (ít nhất").fill("Admin1234");
+  await field("Nhập lại").fill("Admin1234");
   await page.getByRole("button", { name: "Bắt đầu sử dụng" }).click();
-  await page.getByRole("heading", { name: "Tổng quan kho" }).waitFor();
+  await page.getByRole("heading", { name: "Báo cáo" }).waitFor();
 
   step("load sample data");
-  await page.goto(`${BASE}/#/system`);
+  await nav("Hệ thống");
+  await page.getByRole("tab", { name: "Dữ liệu" }).click();
   await page.getByRole("button", { name: "Nạp dữ liệu mẫu" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Xác nhận" }).click();
+  await page.locator(".sheet").getByRole("button", { name: "Nạp dữ liệu mẫu" }).click();
   await toast(/Đã nạp dữ liệu mẫu/);
 
-  step("dashboard shows data");
-  await page.goto(`${BASE}/#/`);
-  await page.getByText("Giá trị tồn kho").waitFor();
-  await page.waitForTimeout(800);
-  await page.screenshot({ path: `${SHOTS}/dashboard.png` });
+  step("reports: stock matrix and reconciliation");
+  await nav("Báo cáo");
+  await page.locator("table").getByText("Nước suối Aquafina 500ml").waitFor();
+  await shot("baocao-ton");
+  await page.getByRole("tab", { name: "Đối chiếu" }).click();
+  await page.getByText("Tồn đầu + Nhập").waitFor();
+  await page.getByRole("button", { name: "Hôm qua" }).click();
+  await page.locator("table").getByText("Bánh mì que").waitFor();
+  await shot("baocao-doichieu");
+  await page.getByRole("tab", { name: "Thất thoát" }).click();
+  await page.locator(".loss-row").filter({ hasText: "Nguyễn Văn An" }).waitFor();
+  await shot("baocao-thatthoat");
 
-  for (const r of ["products", "warehouses", "suppliers", "inventory", "inventory?tab=movements", "inventory?tab=lots", "receipts", "issues", "transfers",
-                   "adjustments", "counts", "purchase-orders", "reports", "reports?r=valuation", "reports?r=lots", "users", "audit", "system"]) {
-    step(`open /${r}`);
-    await page.goto(`${BASE}/#/${r}`);
-    await page.locator("main h1").first().waitFor();
-    await page.waitForTimeout(400);
+  step("every menu opens");
+  for (const label of ["Ca của tôi", "Kho tổng", "Theo khu", "Luân chuyển", "Kiểm kê", "Điều chỉnh", "Lịch sử", "Danh mục"]) {
+    await nav(label);
+    await page.locator("main .page").first().waitFor();
+    await page.waitForTimeout(250);
   }
-  await page.goto(`${BASE}/#/products`);
-  await page.locator("tbody tr").first().waitFor();
-  await page.screenshot({ path: `${SHOTS}/products.png` });
+  await logout();
 
-  step("create and post a goods receipt via barcode/SKU entry");
-  await page.goto(`${BASE}/#/receipts/new`);
-  const picker = page.getByLabel("Tìm sản phẩm");
-  await picker.fill("ELEC-002");
-  await picker.press("Enter");
-  await page.locator("tbody tr").filter({ hasText: "ELEC-002" }).waitFor();
-  const qtyInput = page.locator("tbody tr").filter({ hasText: "ELEC-002" }).locator("input[inputmode=decimal]").first();
-  await qtyInput.fill("25");
-  await page.getByRole("button", { name: "Lưu nháp" }).click();
-  await toast(/Đã lưu phiếu nhập/);
-  await page.waitForURL(/receipts\/[0-9a-f-]{36}/);
-  await page.getByRole("button", { name: "Xác nhận nhập kho" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Xác nhận nhập kho" }).click();
-  await toast(/Đã ghi sổ phiếu nhập/);
-  await page.getByText("Đã ghi sổ").first().waitFor();
-  await page.screenshot({ path: `${SHOTS}/receipt-posted.png` });
+  step("nv01: open a shift, sell, close it with a shortage");
+  await firstLogin("nv01");
+  await page.getByRole("heading", { name: "Mở ca" }).waitFor();
+  await page.getByRole("radio", { name: "Lầu 1 - Khu A" }).click();
+  await pick("Coca-Cola", 24);
+  await pick("Nước suối Aquafina", 12);
+  await shot("nv-moca");
+  await slip().getByRole("button", { name: /Mở ca và nhận hàng/ }).click();
+  await toast(/Đã mở ca/);
+  await page.getByText("Đang trong ca").waitFor();
+  await page.locator(".stock-list").getByText("Coca-Cola lon 330ml").waitFor();
+  await shot("nv-trongca");
+  await page.locator(".action").filter({ hasText: "Bán hàng" }).click();
+  await pick("Coca-Cola", 10);
+  await slip().getByRole("button", { name: /Ghi bán/ }).click();
+  await toast(/Đã bán 1 mặt hàng · PB-/);
+  await page.getByRole("button", { name: "‹ Quay lại" }).click();
+  await page.locator(".action").filter({ hasText: "Kết ca" }).click();
+  await page.locator(".count-row").first().waitFor();
+  // Coca: 14 on record, counted 13 → shortage 1; Aquafina left as "đủ"
+  await page.locator(".count-row").filter({ hasText: "Coca-Cola" }).locator(".count-val").click();
+  for (const ch of "13") await page.locator(".numpad").getByRole("button", { name: ch, exact: true }).click();
+  await page.locator(".sheet").getByRole("button", { name: "Lưu số đếm" }).click();
+  await page.locator(".count-row").filter({ hasText: "Coca-Cola" }).getByText("Thiếu 1").waitFor();
+  await shot("nv-ketca");
+  await page.getByRole("button", { name: "Kết ca và trả hàng" }).click();
+  await page.locator(".sheet").getByRole("button", { name: "Kết ca", exact: true }).click();
+  await page.getByRole("heading", { name: "Đã kết ca" }).waitFor();
+  await page.getByText("Hàng thiếu được ghi thất thoát").waitFor();
+  await page.getByRole("button", { name: "Xong" }).click();
+  await page.getByRole("heading", { name: "Mở ca" }).waitFor();
+  await nav("Lịch sử");
+  await page.locator(".voucher").first().waitFor();
+  await shot("nv-lichsu");
+  await logout();
 
-  step("issue more than available is rejected");
-  await page.goto(`${BASE}/#/issues/new`);
-  await page.getByLabel("Tìm sản phẩm").fill("TOOL-001");
-  await page.getByLabel("Tìm sản phẩm").press("Enter");
-  const row = page.locator("tbody tr").filter({ hasText: "TOOL-001" });
-  await row.waitFor();
-  await row.locator("input[inputmode=decimal]").fill("99999");
-  await page.getByRole("button", { name: "Lưu nháp" }).click();
-  await toast(/Đã lưu phiếu xuất/);
-  await page.waitForURL(/issues\/[0-9a-f-]{36}/);
-  await page.getByRole("button", { name: "Xác nhận xuất kho" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Xác nhận xuất kho" }).click();
-  await toast(/Không đủ tồn kho/);
-  await page.getByText("Nháp").first().waitFor();
+  step("nv02 cannot act outside her own area");
+  await firstLogin("nv02");
+  await page.getByText("Đang trong ca").waitFor();
+  await page.getByRole("heading", { name: "Lầu 1 - Khu B" }).waitFor();
+  await logout();
 
-  step("dark mode + product detail");
-  await page.goto(`${BASE}/#/products`);
-  await page.getByRole("button", { name: "Giao diện" }).click();
-  await page.getByRole("menuitem", { name: "Tối" }).click();
-  await page.locator("tbody tr").first().click();
-  await page.getByText("Lịch sử biến động").waitFor();
-  await page.screenshot({ path: `${SHOTS}/product-detail-dark.png` });
+  step("thukho: receive from supplier, send to an area");
+  await firstLogin("thukho");
+  await page.getByRole("heading", { name: "Kho tổng" }).waitFor();
+  await pick("Sting", 48);
+  await slip().getByPlaceholder(/Nhà cung cấp/).fill("HĐ 0001");
+  await slip().getByRole("button", { name: /Ghi nhập kho/ }).click();
+  await toast(/Đã nhập 1 mặt hàng · PN-/);
+  await page.getByRole("tab", { name: "Xuất sang khu" }).click();
+  await page.getByRole("radio", { name: "Lầu 3 - Cafe" }).click();
+  await pick("Sting", 6);
+  await slip().getByRole("button", { name: /Xuất sang khu/ }).click();
+  await toast(/Đã xuất/);
+  await page.getByRole("tab", { name: "Nhân viên đền hàng" }).click();
+  await page.locator(".dh-group").filter({ hasText: "Nguyễn Văn An" }).waitFor();
+  await shot("thukho-denhang");
+  await page.locator(".nav").getByRole("button", { name: "Điều chỉnh" }).waitFor({ state: "detached", timeout: 1000 }).catch(() => {
+    throw new Error("Thủ kho must not see Điều chỉnh");
+  });
+  await logout();
 
-  step("logout and login again");
-  await page.getByRole("button", { name: /Quản Trị/ }).click();
-  await page.getByRole("menuitem", { name: "Đăng xuất" }).click();
-  await page.getByRole("heading", { name: "Đăng nhập" }).waitFor();
-  await page.locator("form input").nth(0).fill("admin");
-  await page.locator("form input").nth(1).fill("wrong-pass1");
-  await page.getByRole("button", { name: "Đăng nhập" }).click();
-  await page.getByText("Sai tên đăng nhập hoặc mật khẩu").waitFor();
-  await page.locator("form input").nth(1).fill("Admin1234");
-  await page.getByRole("button", { name: "Đăng nhập" }).click();
-  await page.getByRole("link", { name: "Tổng quan" }).waitFor();
+  step("admin: adjustment needs a reason, stock count, catalog, backup");
+  await login("admin", "Admin1234");
+  await nav("Điều chỉnh");
+  await page.getByRole("radio", { name: "Lầu 3 - Cafe" }).click();
+  await pick("Sting", 1);
+  await slip().getByRole("button", { name: /Ghi điều chỉnh/ }).click();
+  await toast(/Vui lòng ghi lý do/);
+  await slip().getByPlaceholder("Lý do (bắt buộc)").fill("Hỏng 1 chai");
+  await slip().getByRole("button", { name: /Ghi điều chỉnh/ }).click();
+  await toast(/Đã ghi 1 mặt hàng · DC-/);
+  await nav("Kiểm kê");
+  await page.getByRole("radio", { name: "Kho tổng (Sảnh)" }).click();
+  await page.locator(".count-row").first().waitFor();
+  await page.getByRole("button", { name: "Ghi kiểm kê" }).waitFor();
+  await field("Nhân viên chịu trách nhiệm").selectOption({ label: "TK001 · Phạm Thủ Kho" });
+  await page.locator(".count-row").filter({ hasText: "Bánh mì que" }).getByRole("button", { name: /đủ/ }).click();
+  await page.getByRole("button", { name: "Ghi kiểm kê" }).click();
+  await toast(/Đã ghi kiểm kê/);
+  await nav("Danh mục");
+  await page.getByRole("button", { name: "Thêm sản phẩm" }).click();
+  await field("Mã hàng").fill("TS001");
+  await field("Tên hàng").fill("Trà sữa trân châu");
+  await field("Đơn vị tính").fill("ly");
+  await page.locator(".sheet").getByRole("button", { name: "Lưu" }).click();
+  await toast(/Đã lưu sản phẩm/);
+  await page.getByText("Trà sữa trân châu").waitFor();
+  await shot("admin-danhmuc");
+  await nav("Hệ thống");
+  await page.getByRole("button", { name: "Sao lưu ngay" }).click();
+  await toast(/Đã sao lưu/);
+  await page.getByRole("tab", { name: "Dữ liệu" }).click();
+  await page.getByRole("button", { name: "Chạy kiểm tra" }).click();
+  await page.getByText("Dữ liệu nhất quán").waitFor();
+  await shot("admin-hethong");
 
-  const relevant = errors.filter((e) => !/Download the React DevTools|favicon|icon\.png|status of 400/.test(e));
-  if (relevant.length) {
-    console.error("Console errors:\n" + relevant.join("\n"));
-    process.exitCode = 1;
-  } else console.log("✓ smoke test passed");
+  step("phone layout");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await nav("Theo khu");
+  await page.getByRole("radio", { name: "Lầu 1 - Khu B" }).click();
+  await page.locator(".action").filter({ hasText: "Bán hàng" }).click();
+  await pick("Pepsi", 2);
+  await page.locator(".slip-bar").getByText("1 mặt hàng").waitFor();
+  await shot("phone-ban");
+
+  const real = errors.filter((e) => !e.includes("favicon"));
+  if (real.length) throw new Error("Console errors:\n" + real.join("\n"));
+  console.log("✓ smoke test passed");
 } catch (e) {
-  console.error("✗", e.message);
-  await page.screenshot({ path: `${SHOTS}/failure.png` }).catch(() => {});
-  console.error(errors.join("\n"));
+  await shot("failure").catch(() => undefined);
+  console.error("✗", e);
   process.exitCode = 1;
 } finally {
   await browser.close();

@@ -1,149 +1,140 @@
-//! Sample data, created through the normal services so every stock movement is in the ledger.
+//! Sample data matching the customer's demo, created through the normal posting code
+//! (one transaction) so every stock movement is a real voucher.
 
-use chrono::{Duration, NaiveDate, Utc};
-use rust_decimal::Decimal;
+use chrono::Duration;
+use serde_json::json;
 use sqlx::PgPool;
-use uuid::Uuid;
 
-use crate::auth::CurrentUser;
+use crate::auth::{hash_password, CurrentUser};
 use crate::error::{AppError, AppResult};
-use crate::{adjustments, issues, master, purchasing, receipts, transfers};
+use crate::kho::{self, CountInput, ItemInput, VoucherInput};
 
-fn d(v: i64) -> Decimal {
-    Decimal::from(v)
+/// Password of the sample accounts; they must change it at first login.
+pub const SAMPLE_PASSWORD: &str = "kho12345";
+
+fn items(v: &[(i64, i64)]) -> Vec<ItemInput> {
+    v.iter().map(|&(p, q)| ItemInput { product_id: p, so_luong: json!(q) }).collect()
+}
+
+fn voucher(loai: &str, tu: Option<i64>, den: Option<i64>, shift: Option<i64>, note: Option<&str>, lines: Vec<ItemInput>) -> VoucherInput {
+    VoucherInput {
+        loai_phieu: loai.into(),
+        tu_vi_tri: tu,
+        den_vi_tri: den,
+        employee_id: None,
+        shift_id: shift,
+        ghi_chu: note.map(String::from),
+        items: lines,
+        request_id: None,
+        ngay: None,
+    }
 }
 
 pub async fn load(pool: &PgPool, user: &CurrentUser) -> AppResult<()> {
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM products").fetch_one(pool).await?;
+    let mut tx = pool.begin().await?;
+    let n: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM products) + (SELECT count(*) FROM employees)").fetch_one(&mut *tx).await?;
     if n > 0 {
-        return Err(AppError::Conflict("Sample data can only be loaded into an empty database".into()));
+        return Err(AppError::Conflict("Chỉ nạp được dữ liệu mẫu khi chưa có sản phẩm và nhân viên".into()));
     }
-    let today = Utc::now().date_naive();
-    let day = |offset: i64| -> NaiveDate { today - Duration::days(offset) };
-
-    let cats = [("ELEC", "Điện tử / Electronics"), ("FOOD", "Thực phẩm / Food"), ("OFFICE", "Văn phòng phẩm / Office"), ("TOOLS", "Dụng cụ / Tools")];
-    let mut cat_ids = Vec::new();
-    for (c, name) in cats {
-        cat_ids.push(master::save_category(pool, user, master::CategoryInput { id: None, code: c.into(), name: name.into(), parent_id: None }).await?);
+    let kho = kho::kho_tong_id(&mut tx).await?;
+    sqlx::query("UPDATE locations SET ten = 'Kho tổng (Sảnh)' WHERE id = $1").bind(kho).execute(&mut *tx).await?;
+    let mut khu = Vec::new();
+    for ten in ["Lầu 1 - Khu A", "Lầu 1 - Khu B", "Lầu 2 - Food court", "Lầu 3 - Cafe"] {
+        let id: i64 = sqlx::query_scalar("INSERT INTO locations (ten, loai) VALUES ($1, 'KHU_LAU') RETURNING id").bind(ten).fetch_one(&mut *tx).await?;
+        khu.push(id);
     }
-
-    let wh_main = master::save_warehouse(pool, user, master::WarehouseInput {
-        id: None, code: "WH-HCM".into(), name: "Kho Hồ Chí Minh".into(), address: Some("12 Nguyễn Văn Linh, Q.7, TP.HCM".into()),
-        manager: Some("Nguyễn Văn A".into()), phone: Some("028 3888 0000".into()), status: None }).await?;
-    let wh_hn = master::save_warehouse(pool, user, master::WarehouseInput {
-        id: None, code: "WH-HN".into(), name: "Kho Hà Nội".into(), address: Some("45 Phạm Hùng, Cầu Giấy, Hà Nội".into()),
-        manager: Some("Trần Thị B".into()), phone: None, status: None }).await?;
-    let mut locs = Vec::new();
-    for zone in ["A", "B"] {
-        for rack in 1..=2 {
-            let id = master::save_location(pool, user, master::LocationInput {
-                id: None, warehouse_id: wh_main, code: format!("{zone}-{rack:02}-01"), name: None, zone: Some(zone.into()),
-                rack: Some(format!("{rack:02}")), shelf: Some("01".into()), bin: None, capacity: Some(d(1000)), status: None }).await?;
-            locs.push(id);
-        }
-    }
-    let hn_loc = master::save_location(pool, user, master::LocationInput {
-        id: None, warehouse_id: wh_hn, code: "A-01-01".into(), name: None, zone: Some("A".into()), rack: Some("01".into()),
-        shelf: Some("01".into()), bin: None, capacity: None, status: None }).await?;
-
-    let sup = |code: &str, name: &str, contact: &str| master::SupplierInput {
-        id: None, code: code.into(), name: name.into(), contact_person: Some(contact.into()), phone: Some("0900 000 000".into()),
-        email: Some(format!("sales@{}.vn", code.to_lowercase())), address: None, tax_id: None, payment_terms: Some("30 ngày".into()),
-        notes: None, status: None };
-    let s1 = master::save_supplier(pool, user, sup("SUP-ANPHAT", "Công ty TNHH An Phát", "Lê Văn C")).await?;
-    let s2 = master::save_supplier(pool, user, sup("SUP-MINHLONG", "Minh Long Trading", "Phạm Thị D")).await?;
-
-    // (sku, name, category idx, uom, cost, price, min, max, lots, expiry)
-    let products: [(&str, &str, usize, &str, i64, i64, i64, i64, bool, bool); 12] = [
-        ("ELEC-001", "Chuột không dây Logi M190", 0, "PCS", 180_000, 250_000, 20, 200, false, false),
-        ("ELEC-002", "Bàn phím cơ K68", 0, "PCS", 650_000, 890_000, 10, 100, false, false),
-        ("ELEC-003", "Cáp USB-C 1m", 0, "PCS", 35_000, 60_000, 50, 500, false, false),
-        ("ELEC-004", "Tai nghe Bluetooth", 0, "PCS", 420_000, 590_000, 10, 80, false, false),
-        ("FOOD-001", "Cà phê hạt Arabica 1kg", 1, "BAG", 210_000, 290_000, 15, 120, true, true),
-        ("FOOD-002", "Trà xanh túi lọc (hộp 100)", 1, "BOX", 65_000, 95_000, 20, 200, true, true),
-        ("FOOD-003", "Nước suối 500ml (thùng 24)", 1, "CTN", 85_000, 110_000, 30, 300, true, true),
-        ("OFF-001", "Giấy A4 Double A 80gsm", 2, "REAM", 72_000, 95_000, 40, 400, false, false),
-        ("OFF-002", "Bút bi Thiên Long (hộp 20)", 2, "BOX", 48_000, 70_000, 20, 150, false, false),
-        ("OFF-003", "Bìa hồ sơ nhựa", 2, "PCS", 6_000, 12_000, 100, 1000, false, false),
-        ("TOOL-001", "Máy khoan Bosch GSB 550", 3, "PCS", 950_000, 1_290_000, 5, 30, false, false),
-        ("TOOL-002", "Bộ tua vít 32 món", 3, "SET", 120_000, 185_000, 10, 60, false, false),
+    let products = [
+        ("NS001", "Nước suối Aquafina 500ml", "chai"),
+        ("NS002", "Nước suối Lavie 1.5L", "chai"),
+        ("NN001", "Coca-Cola lon 330ml", "lon"),
+        ("NN002", "Pepsi lon 330ml", "lon"),
+        ("NN003", "Trà xanh 0 độ 455ml", "chai"),
+        ("NN004", "Sting dâu 330ml", "chai"),
+        ("BK001", "Bánh mì que", "cái"),
+        ("BK002", "Bánh Chocopie hộp 2 cái", "hộp"),
+        ("SN001", "Snack khoai tây Lay's", "gói"),
+        ("KE001", "Kẹo cao su Doublemint", "thanh"),
+        ("CF001", "Cà phê hạt rang", "kg"),
+        ("SU001", "Sữa tươi Vinamilk 180ml", "hộp"),
     ];
-    let mut pids = Vec::new();
-    for (i, (sku, name, cat, uom, cost, price, min, max, lots, exp)) in products.iter().enumerate() {
-        let id = master::save_product(pool, user, master::ProductInput {
-            id: None, sku: sku.to_string(), barcode: Some(format!("893{:010}", 1000 + i)), name: name.to_string(), description: None,
-            category_id: Some(cat_ids[*cat]), uom: Some(uom.to_string()), cost_price: d(*cost), selling_price: d(*price),
-            min_stock: d(*min), max_stock: Some(d(*max)), default_location_id: Some(locs[i % locs.len()]), track_lots: *lots,
-            track_expiry: *exp, status: None }).await?;
-        pids.push((id, *cost, *lots));
+    let mut pid = Vec::new();
+    for (ma, ten, dvt) in products {
+        let id: i64 = sqlx::query_scalar("INSERT INTO products (ma_hang, ten_hang, don_vi_tinh) VALUES ($1,$2,$3) RETURNING id")
+            .bind(ma)
+            .bind(ten)
+            .bind(dvt)
+            .fetch_one(&mut *tx)
+            .await?;
+        pid.push(id);
     }
-
-    // Purchase order -> approved -> receipt from PO (partially received)
-    let po = purchasing::save(pool, user, purchasing::PoInput {
-        id: None, supplier_id: s1, warehouse_id: wh_main, order_date: day(20), expected_date: Some(day(15)), notes: Some("Đơn hàng mẫu".into()),
-        items: pids.iter().take(4).map(|(id, cost, _)| purchasing::PoLine { product_id: *id, quantity: d(100), unit_price: d(*cost), notes: None }).collect(),
-    }).await?;
-    purchasing::set_status(pool, user, po, "approve").await?;
-    let gr = purchasing::create_receipt(pool, user, po, day(15)).await?;
-    // receive only 60 of the first line to show partial receiving
-    sqlx::query("UPDATE goods_receipt_items SET quantity = 60 WHERE goods_receipt_id = $1 AND line_no = 1").bind(gr).execute(pool).await?;
-    receipts::post(pool, user, gr).await?;
-
-    // Direct receipts for the other products, two lots for food items
-    let mut items = Vec::new();
-    for (i, (id, cost, lots)) in pids.iter().enumerate().skip(4) {
-        let qty = d(40 + (i as i64 * 13) % 90);
-        if *lots {
-            for (k, months) in [(1, 2i64), (2, 9)] {
-                items.push(receipts::ReceiptLine {
-                    product_id: *id, location_id: Some(locs[i % locs.len()]), purchase_order_item_id: None, expected_quantity: None,
-                    quantity: qty, unit_cost: d(*cost), lot_number: Some(format!("L{}-{k}", 2600 + i)),
-                    expiry_date: Some(today + Duration::days(30 * months - 45)), notes: None });
+    let p = |i: usize| pid[i - 1];
+    let hash = hash_password(SAMPLE_PASSWORD)?;
+    let staff = [
+        ("NV001", "Nguyễn Văn An", Some(("nv01", "NHAN_VIEN"))),
+        ("NV002", "Trần Thị Bình", Some(("nv02", "NHAN_VIEN"))),
+        ("NV003", "Lê Hoàng Cường", Some(("nv03", "NHAN_VIEN"))),
+        ("TK001", "Phạm Thủ Kho", Some(("thukho", "THU_KHO"))),
+        ("QL001", "Võ Quản Lý", Some(("quanly", "QUAN_LY"))),
+    ];
+    let mut emp = Vec::new();
+    for (ma, ten, account) in staff {
+        let id: i64 = sqlx::query_scalar("INSERT INTO employees (ma_nv, ten) VALUES ($1,$2) RETURNING id").bind(ma).bind(ten).fetch_one(&mut *tx).await?;
+        emp.push(id);
+        if let Some((username, role)) = account {
+            let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE lower(username) = $1)").bind(username).fetch_one(&mut *tx).await?;
+            if taken {
+                continue;
             }
-        } else {
-            items.push(receipts::ReceiptLine {
-                product_id: *id, location_id: Some(locs[i % locs.len()]), purchase_order_item_id: None, expected_quantity: None,
-                quantity: qty, unit_cost: d(*cost), lot_number: None, expiry_date: None, notes: None });
+            sqlx::query(
+                "WITH u AS (INSERT INTO users (username, full_name, password_hash, must_change_password, employee_id)
+                            VALUES ($1,$2,$3,true,$4) RETURNING id)
+                 INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM u, roles r WHERE r.code = $5",
+            )
+            .bind(username)
+            .bind(ten)
+            .bind(&hash)
+            .bind(id)
+            .bind(role)
+            .execute(&mut *tx)
+            .await?;
         }
     }
-    let gr2 = receipts::save(pool, user, receipts::ReceiptInput {
-        id: None, request_id: Some(Uuid::new_v4()), receipt_date: day(10), supplier_id: Some(s2), warehouse_id: wh_main,
-        purchase_order_id: None, notes: Some("Nhập kho mẫu".into()), items }).await?;
-    receipts::post(pool, user, gr2).await?;
 
-    // Issues spread over the last days
-    for (k, offset) in [9i64, 7, 5, 3, 1, 0].iter().enumerate() {
-        let lines: Vec<issues::IssueLine> = pids.iter().enumerate()
-            .filter(|(i, _)| (i + k) % 3 == 0)
-            .map(|(i, (id, _, _))| issues::IssueLine { product_id: *id, location_id: None, lot_id: None, quantity: d(3 + ((i + k) as i64 % 7)), notes: None })
-            .collect();
-        let gi = issues::save(pool, user, issues::IssueInput {
-            id: None, request_id: None, issue_date: day(*offset), warehouse_id: wh_main, recipient: Some("Phòng Kinh doanh".into()),
-            department: Some("Sales".into()), customer: Some(format!("Khách hàng {}", k + 1)), reference: Some(format!("SO-{:04}", 100 + k)),
-            reason: "Xuất bán".into(), notes: None, items: lines }).await?;
-        issues::post(pool, user, gi).await?;
-    }
+    let today = kho::today();
+    let yesterday = today - Duration::days(1);
+    let mut first = voucher("NHAP_KHO_TONG", None, Some(kho), None, Some("Nhập đầu kỳ từ NCC"),
+        products.iter().enumerate().map(|(i, (_, _, dvt))| ItemInput { product_id: pid[i], so_luong: json!(if *dvt == "kg" { 20 } else { 200 }) }).collect());
+    first.ngay = Some(yesterday);
+    kho::post_tx(&mut tx, user, &first, true).await?;
 
-    // Transfer to Hanoi
-    let tr = transfers::save(pool, user, transfers::TransferInput {
-        id: None, request_id: None, transfer_date: day(2), source_warehouse_id: wh_main, destination_warehouse_id: wh_hn, notes: Some("Bổ sung hàng cho kho HN".into()),
-        items: vec![
-            transfers::TransferLine { product_id: pids[0].0, source_location_id: None, destination_location_id: Some(hn_loc), lot_id: None, quantity: d(15), notes: None },
-            transfers::TransferLine { product_id: pids[7].0, source_location_id: None, destination_location_id: Some(hn_loc), lot_id: None, quantity: d(20), notes: None },
-        ] }).await?;
-    transfers::post(pool, user, tr).await?;
+    // yesterday: Nguyễn Văn An at Khu A, closed with counts (one shortage)
+    let s1: i64 = sqlx::query_scalar(
+        "INSERT INTO shifts (employee_id, khu_id, ngay, bat_dau) VALUES ($1,$2,$3, now() - interval '27 hours') RETURNING id",
+    )
+    .bind(emp[0])
+    .bind(khu[0])
+    .bind(yesterday)
+    .fetch_one(&mut *tx)
+    .await?;
+    kho::post_tx(&mut tx, user, &voucher("XUAT_KHO_TONG_SANG_KHU", Some(kho), Some(khu[0]), Some(s1), Some("Nhận hàng đầu ca"), items(&[(p(1), 48), (p(3), 24), (p(7), 30)])), true).await?;
+    kho::post_tx(&mut tx, user, &voucher("BAN_RA", Some(khu[0]), None, Some(s1), None, items(&[(p(1), 30), (p(3), 15), (p(7), 22)])), true).await?;
+    let counts = [
+        CountInput { product_id: p(1), so_luong_thuc_te: json!(16) },
+        CountInput { product_id: p(7), so_luong_thuc_te: json!(5) },
+    ];
+    kho::close_shift_tx(&mut tx, user, s1, &counts).await?;
 
-    // A damage adjustment
-    let adj = adjustments::save(pool, user, adjustments::AdjustmentInput {
-        id: None, request_id: None, adjustment_date: day(1), warehouse_id: wh_main, reason_code: "DAMAGED".into(),
-        notes: Some("Hàng bể vỡ khi vận chuyển".into()),
-        items: vec![adjustments::AdjustmentLine { product_id: pids[2].0, location_id: Some(locs[2]), lot_id: None, quantity_change: d(-2), unit_cost: None, notes: None }],
-    }).await?;
-    adjustments::post(pool, user, adj).await?;
+    // today: Trần Thị Bình is working at Khu B
+    let s2: i64 = sqlx::query_scalar("INSERT INTO shifts (employee_id, khu_id, ngay, bat_dau) VALUES ($1,$2,$3, now() - interval '3 hours') RETURNING id")
+        .bind(emp[1])
+        .bind(khu[1])
+        .bind(today)
+        .fetch_one(&mut *tx)
+        .await?;
+    kho::post_tx(&mut tx, user, &voucher("XUAT_KHO_TONG_SANG_KHU", Some(kho), Some(khu[1]), Some(s2), Some("Nhận hàng đầu ca"), items(&[(p(2), 24), (p(4), 36), (p(9), 20)])), true).await?;
+    kho::post_tx(&mut tx, user, &voucher("BAN_RA", Some(khu[1]), None, Some(s2), None, items(&[(p(4), 14), (p(9), 6)])), true).await?;
 
-    // A draft receipt and a pending PO for the to-do lists
-    purchasing::save(pool, user, purchasing::PoInput {
-        id: None, supplier_id: s2, warehouse_id: wh_hn, order_date: day(0), expected_date: Some(today + Duration::days(7)), notes: None,
-        items: vec![purchasing::PoLine { product_id: pids[10].0, quantity: d(10), unit_price: d(950_000), notes: None }] }).await?;
+    crate::audit::log(&mut tx, Some(user.id), "SAMPLE_DATA", "system", None, json!({})).await?;
+    tx.commit().await?;
     Ok(())
 }

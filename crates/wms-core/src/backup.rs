@@ -70,7 +70,7 @@ pub async fn validate(cfg: &DbConfig, file: &Path) -> AppResult<usize> {
     c.arg("--list").arg(file);
     let listing = run(c, "pg_restore --list").await.map_err(|e| validation(format!("Not a valid backup file: {e}")))?;
     let tables = listing.lines().filter(|l| l.contains(" TABLE DATA ")).count();
-    if !listing.contains("TABLE DATA public inventory_transactions") || !listing.contains("TABLE DATA public _sqlx_migrations") {
+    if !(listing.contains("TABLE DATA public voucher_lines") || listing.contains("TABLE DATA public inventory_transactions")) || !listing.contains("TABLE DATA public _sqlx_migrations") {
         return Err(validation("The file is a PostgreSQL backup but not of this application"));
     }
     Ok(tables)

@@ -1,82 +1,100 @@
-import { useEffect } from "react";
-import { HashRouter, Navigate, Route, Routes } from "react-router-dom";
-import { Loader2 } from "lucide-react";
-import { Toaster } from "@/components/ui/sonner";
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { AppLayout } from "@/layouts/AppLayout";
-import { AdjustmentPage, AdjustmentsList } from "@/modules/inventory/Adjustments";
-import { CountPage, CountsList } from "@/modules/inventory/Counts";
-import { InventoryPage } from "@/modules/inventory/InventoryPage";
-import { DashboardPage } from "@/modules/dashboard/DashboardPage";
-import { IssuePage, IssuesList } from "@/modules/issues/Issues";
-import { ProductDetailPage } from "@/modules/products/ProductDetailPage";
-import { ProductsPage } from "@/modules/products/ProductsPage";
-import { PurchaseOrderPage, PurchaseOrdersList } from "@/modules/purchase-orders/PurchaseOrders";
-import { ReceiptPage, ReceiptsList } from "@/modules/receipts/Receipts";
-import { ReportsPage } from "@/modules/reports/ReportsPage";
-import { SuppliersPage } from "@/modules/suppliers/SuppliersPage";
-import { SystemPage } from "@/modules/system/SystemPage";
-import { TransferPage, TransfersList } from "@/modules/transfers/Transfers";
-import { AuditPage, UsersPage } from "@/modules/users/UsersPage";
-import { WarehousesPage } from "@/modules/warehouses/WarehousesPage";
-import { ForcedPasswordChange } from "@/pages/auth/ChangePassword";
-import { ConnectionErrorPage, LoginPage, SetupPage } from "@/pages/auth/Login";
+import { useCallback, useEffect, useState } from "react";
+import { call } from "@/lib/api";
+import { ROLES, START_PAGE } from "@/lib/kho";
+import { ChangePasswordSheet, ConnectionErrorPage, ForcedPasswordChange, LoginPage, SetupPage } from "@/pages/auth";
+import { DanhMucPage, HeThongPage } from "@/pages/admin";
+import { CaPage, ChuyenPage, DieuChinhPage, KhoPage, KhuPage, KiemKePage } from "@/pages/ops";
+import { BaoCaoPage, LichSuPage } from "@/pages/reports";
 import { useAuth } from "@/stores/auth";
+import type { Employee, Location, Product, User } from "@/types";
+import { AppCtx, Empty, Toasts, toastError } from "@/ui";
 
-function Guard({ perm, children }: { perm: string; children: React.ReactNode }) {
-  const can = useAuth((s) => s.can(perm));
-  return can ? <>{children}</> : <div className="text-muted-foreground p-10 text-center">Bạn không có quyền truy cập màn hình này.</div>;
-}
+// Menu as in the demo; visibility follows the permissions the backend reports (checked again in Rust).
+const PAGES: { key: string; label: string; icon: string; perm: string | null; C: () => React.ReactNode }[] = [
+  { key: "ca", label: "Ca của tôi", icon: "◉", perm: "ca.cua_toi", C: CaPage },
+  { key: "kho", label: "Kho tổng", icon: "▦", perm: "kho.van_hanh", C: KhoPage },
+  { key: "khu", label: "Theo khu", icon: "◧", perm: "kho.van_hanh", C: KhuPage },
+  { key: "chuyen", label: "Luân chuyển", icon: "⇄", perm: "kho.van_hanh", C: ChuyenPage },
+  { key: "kiemke", label: "Kiểm kê", icon: "✓", perm: "kiemke", C: KiemKePage },
+  { key: "chinh", label: "Điều chỉnh", icon: "±", perm: "phieu.DIEU_CHINH", C: DieuChinhPage },
+  { key: "baocao", label: "Báo cáo", icon: "▤", perm: "baocao.xem", C: BaoCaoPage },
+  { key: "lichsu", label: "Lịch sử", icon: "☰", perm: null, C: LichSuPage },
+  { key: "danhmuc", label: "Danh mục", icon: "⚙", perm: "danhmuc.xem", C: DanhMucPage },
+  { key: "hethong", label: "Hệ thống", icon: "⛁", perm: "he_thong", C: HeThongPage },
+];
 
 export default function App() {
   const { loading, needsSetup, user, error, errorCode, refresh } = useAuth();
   useEffect(() => {
     refresh();
   }, [refresh]);
-
   let body: React.ReactNode;
-  if (loading) body = <div className="grid h-full place-items-center"><Loader2 className="text-muted-foreground size-6 animate-spin" /></div>;
+  if (loading) body = <div className="login"><p style={{ color: "#fff" }}>Đang khởi động…</p></div>;
   else if (error && !user) body = <ConnectionErrorPage message={error} code={errorCode} onRetry={refresh} />;
   else if (needsSetup) body = <SetupPage />;
   else if (!user) body = <LoginPage />;
   else if (user.must_change_password) body = <ForcedPasswordChange />;
-  else
-    body = (
-      <HashRouter>
-        <Routes>
-          <Route element={<AppLayout />}>
-            <Route index element={<Guard perm="dashboard.view"><DashboardPage /></Guard>} />
-            <Route path="products" element={<Guard perm="products.view"><ProductsPage /></Guard>} />
-            <Route path="products/:id" element={<Guard perm="products.view"><ProductDetailPage /></Guard>} />
-            <Route path="warehouses" element={<Guard perm="warehouses.view"><WarehousesPage /></Guard>} />
-            <Route path="suppliers" element={<Guard perm="suppliers.view"><SuppliersPage /></Guard>} />
-            <Route path="inventory" element={<Guard perm="inventory.view"><InventoryPage /></Guard>} />
-            <Route path="receipts" element={<Guard perm="inventory.view"><ReceiptsList /></Guard>} />
-            <Route path="receipts/:id" element={<Guard perm="inventory.view"><ReceiptPage /></Guard>} />
-            <Route path="issues" element={<Guard perm="inventory.view"><IssuesList /></Guard>} />
-            <Route path="issues/:id" element={<Guard perm="inventory.view"><IssuePage /></Guard>} />
-            <Route path="transfers" element={<Guard perm="inventory.view"><TransfersList /></Guard>} />
-            <Route path="transfers/:id" element={<Guard perm="inventory.view"><TransferPage /></Guard>} />
-            <Route path="adjustments" element={<Guard perm="inventory.view"><AdjustmentsList /></Guard>} />
-            <Route path="adjustments/:id" element={<Guard perm="inventory.view"><AdjustmentPage /></Guard>} />
-            <Route path="counts" element={<Guard perm="inventory.view"><CountsList /></Guard>} />
-            <Route path="counts/:id" element={<Guard perm="inventory.view"><CountPage /></Guard>} />
-            <Route path="purchase-orders" element={<Guard perm="po.view"><PurchaseOrdersList /></Guard>} />
-            <Route path="purchase-orders/:id" element={<Guard perm="po.view"><PurchaseOrderPage /></Guard>} />
-            <Route path="reports" element={<Guard perm="reports.view"><ReportsPage /></Guard>} />
-            <Route path="users" element={<Guard perm="users.manage"><UsersPage /></Guard>} />
-            <Route path="audit" element={<Guard perm="audit.view"><AuditPage /></Guard>} />
-            <Route path="system" element={<Guard perm="settings.manage"><SystemPage /></Guard>} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Route>
-        </Routes>
-      </HashRouter>
-    );
+  else body = <Shell key={user.id} user={user} />;
+  return (
+    <>
+      {body}
+      <Toasts />
+    </>
+  );
+}
+
+function Shell({ user }: { user: User }) {
+  const logout = useAuth((s) => s.logout);
+  const [refs, setRefs] = useState<{ products: Product[]; locations: Location[]; employees: Employee[] } | null>(null);
+  const [page, setPage] = useState<string | null>(null);
+  const [pwOpen, setPwOpen] = useState(false);
+  const reloadRefs = useCallback(async () => {
+    const [products, locations, employees] = await Promise.all([
+      call<Product[]>("danhmuc.products"),
+      call<Location[]>("danhmuc.locations"),
+      call<Employee[]>("danhmuc.employees"),
+    ]);
+    setRefs({ products, locations, employees });
+  }, []);
+  useEffect(() => {
+    reloadRefs().catch(toastError);
+  }, [reloadRefs]);
+
+  const can = (p: string) => user.permissions.includes(p);
+  const pages = PAGES.filter((p) => !p.perm || can(p.perm));
+  const start = START_PAGE[user.role ?? ""];
+  const current = pages.find((p) => p.key === page) ?? pages.find((p) => p.key === start) ?? pages[0];
+  const name = user.full_name || user.username;
 
   return (
-    <TooltipProvider>
-      {body}
-      <Toaster position="bottom-right" />
-    </TooltipProvider>
+    <div className="shell">
+      <nav className="nav" aria-label="Chức năng">
+        <div className="nav-brand">Kho chi nhánh</div>
+        {pages.map((p) => (
+          <button key={p.key} className={p.key === current.key ? "nav-item is-on" : "nav-item"} aria-current={p.key === current.key ? "page" : undefined} onClick={() => setPage(p.key)}>
+            <span className="nav-icon" aria-hidden="true">{p.icon}</span>
+            <span>{p.label}</span>
+          </button>
+        ))}
+        <div className="nav-user">
+          <b>{name}</b>
+          <small>{ROLES[user.role ?? ""] ?? ""}</small>
+          <button className="btn btn-ghost" onClick={() => setPwOpen(true)}>Đổi mật khẩu</button>
+          <button className="btn btn-ghost" onClick={() => logout()}>Đăng xuất</button>
+        </div>
+      </nav>
+      <header className="topbar">
+        <span className="topbar-title">{current.label}</span>
+        <button className="topbar-user" onClick={() => logout()} aria-label="Đăng xuất">{name} · Thoát</button>
+      </header>
+      <main className="main">
+        {refs ? (
+          <AppCtx.Provider value={{ user, ...refs, reloadRefs, can }}>
+            <current.C key={current.key} />
+          </AppCtx.Provider>
+        ) : <div className="page"><Empty>Đang tải danh mục…</Empty></div>}
+      </main>
+      <ChangePasswordSheet open={pwOpen} onClose={() => setPwOpen(false)} />
+    </div>
   );
 }

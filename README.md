@@ -4,28 +4,40 @@ Phần mềm quản lý kho chạy offline trên Windows: **Tauri 2 + Rust** (ba
 
 > English summary: offline desktop WMS. Rust core (`crates/wms-core`) holds all business rules and permission checks, the Tauri shell (`src-tauri`) exposes a single `rpc` command, the React UI (`src`) is in Vietnamese. Data lives in a local PostgreSQL 16 service installed by the Windows installer. See "Build" and "Limitations" below.
 
-## Tính năng
+## Tính năng (v0.2 — theo bản demo "Kho chi nhánh" của khách hàng)
 
-| Module | Nội dung |
-|---|---|
-| Tổng quan | KPI, biểu đồ nhập/xuất 30 ngày, tồn theo nhóm, hàng luân chuyển nhiều, cảnh báo tồn thấp/hết/hết hạn |
-| Sản phẩm | Thêm/sửa/xoá (chặn xoá khi đã có phát sinh), nhóm hàng, mã vạch (tìm/quét theo mã vạch hoặc SKU), nhập/xuất CSV & Excel (kiểm tra trước, all-or-nothing), in, lịch sử nhập xuất |
-| Kho & vị trí | Nhiều kho, nhiều vị trí, vị trí mặc định |
-| Tồn kho | Tồn theo sản phẩm/kho/vị trí/lô, lô & hạn dùng (xuất FEFO rồi FIFO), kiểm kê (chụp số liệu, nhập số đếm, tự tạo phiếu điều chỉnh chênh lệch), điều chỉnh có lý do, định giá tồn kho |
-| Nhập / Xuất / Chuyển kho | Phiếu nháp → ghi sổ → huỷ (nháp). Ghi sổ là một giao dịch PostgreSQL, khoá theo sản phẩm (advisory lock + `FOR UPDATE`), chống ghi trùng (request_id) |
-| Nhà cung cấp & Đơn mua | Trạng thái Nháp → Chờ duyệt → Đã duyệt → Nhận một phần → Hoàn tất / Đã huỷ, tạo phiếu nhập từ đơn mua, chặn nhận vượt số lượng |
-| Báo cáo | Tồn kho, định giá, thẻ kho/nhật ký nhập xuất, chi tiết chứng từ, cảnh báo, lô & hạn dùng, kiểm tra toàn vẹn sổ kho; xuất CSV/Excel, in |
-| Người dùng | Vai trò & quyền (28 quyền, 5 vai trò mẫu), mật khẩu Argon2id, khoá tài khoản khi sai nhiều lần, bắt đổi mật khẩu lần đầu, lịch sử đăng nhập, nhật ký thao tác |
-| Hệ thống | Cài đặt công ty/kho, sao lưu (pg_dump) thủ công & tự động, kiểm tra file sao lưu, khôi phục (tự sao lưu an toàn trước), dữ liệu mẫu |
+Mô hình: **một kho tổng** (có quầy bán tại sảnh) cấp hàng cho **nhiều khu/lầu bán hàng**. Nhân viên mở ca tại một khu, nhận hàng từ kho tổng, bán, chuyển khu, trả về kho và **kết ca** bằng cách đếm hàng còn lại. Mọi biến động kho là một **phiếu** ghi một lần, không sửa/xoá; sai sót được sửa bằng phiếu điều chỉnh.
 
-Phím tắt: `/` tìm kiếm, `Alt+N` tạo mới, `Ctrl+S` lưu, `Alt+1…8` chuyển trang, `Ctrl+B` thu gọn menu.
+| Màn hình | Vai trò thấy | Nội dung |
+|---|---|---|
+| Ca của tôi | Nhân viên ca | Mở ca (chọn khu, nhận hàng đầu ca hoặc mở ca trống), ô thao tác màu: Bán hàng, Nhận thêm, Chuyển khu, Trả về kho, Kết ca; tồn tại khu và tóm tắt trong ca |
+| Kết ca | Nhân viên ca | Đếm hàng ("Đủ" hoặc nhập số), dòng không đếm tính là đủ. Thiếu → phiếu **Thất thoát** + khoản **đền hàng** cho nhân viên; thừa → phiếu Điều chỉnh; tồn âm → phiếu Điều chỉnh bù về 0; toàn bộ hàng đếm được → **Trả về kho tổng**; ca bị khoá |
+| Kho tổng | Thủ kho, Quản lý, Quản trị | Nhập từ NCC, Xuất sang khu, Bán tại sảnh, Tồn kho tổng, Nhân viên đền hàng (nhập số tiền, đánh dấu đã đóng) |
+| Theo khu / Luân chuyển | Thủ kho, Quản lý, Quản trị | Thao tác thay cho khu (bán, nhận, chuyển, trả), chuyển hàng giữa các khu |
+| Kiểm kê | Thủ kho, Quản lý, Quản trị | Đếm tại kho tổng hoặc khu; chỉ dòng đã đếm được ghi; thiếu thành thất thoát của nhân viên chịu trách nhiệm (mặc định: nhân viên đang có ca tại khu) |
+| Điều chỉnh | Quản lý, Quản trị | Giảm tồn / Tăng tồn / Ghi thất thoát, bắt buộc có lý do |
+| Báo cáo | Thủ kho, Quản lý, Quản trị | Tồn hiện tại (ma trận sản phẩm × vị trí), Nhập–xuất–bán theo ngày, Thất thoát (theo nhân viên/khu/ngày, chỉ Quản lý & Quản trị), Đối chiếu: Tồn đầu + Nhập − Xuất − Bán − Trả ± Luân chuyển − Thất thoát ± Điều chỉnh = Tồn lý thuyết, so với số kiểm kê |
+| Lịch sử | Tất cả | Phiếu theo ngày và loại; nhân viên ca chỉ thấy phiếu của mình (đang trong ca: phiếu của ca) |
+| Danh mục | Quản lý (xem), Quản trị (sửa) | Sản phẩm, Kho & khu/lầu (cho phép tồn âm), Nhân viên + tài khoản đăng nhập + vai trò |
+| Hệ thống | Quản trị | Sao lưu thủ công/tự động, khôi phục, kiểm tra kết nối & toàn vẹn, nạp dữ liệu mẫu, nhật ký thao tác & đăng nhập |
+
+Loại phiếu và số phiếu: Nhập kho tổng `PN`, Xuất sang khu `PX`, Luân chuyển `LC`, Bán ra `PB`, Trả về kho tổng `PR`, Thất thoát `PT`, Điều chỉnh `DC` (dạng `PB-20261201-000001`). Bán và luân chuyển được phép vượt tồn (tồn khu âm, sẽ bù khi kết ca), các loại khác chặn vượt tồn trừ khi vị trí "cho phép tồn âm".
+
+Quy tắc kiểm tra trong Rust (không chỉ ở giao diện): nhân viên ca chỉ thao tác được khi đang có ca và chỉ trên khu của ca mình; mỗi nhân viên và mỗi khu chỉ có một ca mở; phiếu ghi trong một giao dịch PostgreSQL với khoá dòng tồn (`FOR UPDATE`) nên ghi đồng thời không bao giờ xuất quá tồn; `request_id` chống ghi trùng khi bấm hai lần.
+
+Giao diện dùng lại đúng bộ CSS của bản demo (menu tối, phiếu vàng "Phiếu đang lập", bàn phím số, ô sản phẩm tìm không dấu), co giãn từ màn hình điện thoại đến máy tính.
+
+**Khác với bản demo (cố ý):** không có nút "đăng nhập nhanh" bằng tài khoản mẫu và không có "Đặt lại dữ liệu mẫu" (không an toàn cho dữ liệu thật). Lần đầu chạy phải tạo tài khoản quản trị. Dữ liệu mẫu nạp từ **Hệ thống → Dữ liệu → Nạp dữ liệu mẫu** (chỉ khi chưa có sản phẩm/nhân viên): tạo các tài khoản `nv01`, `nv02`, `nv03`, `thukho`, `quanly` với mật khẩu tạm `kho12345`, **bắt buộc đổi ở lần đăng nhập đầu**.
+
+**Nâng cấp từ v0.1:** khi mở v0.2 lần đầu, migration chuyển cơ sở dữ liệu sang mô hình mới và **xoá dữ liệu nghiệp vụ cũ** (sản phẩm, kho, lô, phiếu nhập/xuất, đơn mua, nhà cung cấp). Tài khoản người dùng, nhật ký, cài đặt và sao lưu được giữ; vai trò cũ được đổi: Quản lý/Kiểm soát/Xem → Quản lý, Nhân viên → Nhân viên ca. Nếu cần giữ dữ liệu v0.1, hãy sao lưu trước khi cài v0.2.
 
 ## Kiến trúc
 
 ```
 crates/wms-core/    Rust: schema (migrations), nghiệp vụ, phân quyền, báo cáo, backup — test được không cần Tauri
   src/api.rs        Điểm vào RPC duy nhất: xác thực + kiểm tra quyền cho từng method
-  src/inventory.rs  Bộ máy sổ kho: chỉ nơi này được thay đổi inventory_balances
+  src/kho.rs        Nghiệp vụ: ghi phiếu (nơi duy nhất thay đổi stock_balances), ca, kết ca, kiểm kê, đền hàng, báo cáo
+  src/catalog.rs    Danh mục sản phẩm, vị trí, nhân viên + tài khoản
   src/bin/cli.rs    wms-cli: migrate / health / backup / validate / integrity
 src-tauri/          Vỏ desktop: kết nối DB, lệnh `rpc`, cài/sửa DB, sao lưu tự động
 src/                React UI (tiếng Việt)
@@ -33,7 +45,7 @@ installer/          Script PowerShell cài PostgreSQL thành dịch vụ Windows
 e2e/smoke.mjs       Test giao diện thật (Playwright) qua cầu RPC dev
 ```
 
-Bảo mật: toàn bộ SQL dùng tham số (sqlx), mọi quyền kiểm tra trong Rust (UI chỉ ẩn/hiện nút), webview chỉ được gọi `rpc`, `shell_*` và hộp thoại mở/lưu file (`src-tauri/capabilities/default.json`), không có plugin fs/shell/http. Sổ kho (`inventory_transactions`) chỉ được thêm, trigger chặn sửa/xoá.
+Bảo mật: toàn bộ SQL dùng tham số (sqlx), mọi quyền kiểm tra trong Rust (UI chỉ ẩn/hiện nút), webview chỉ được gọi `rpc`, `shell_*` và hộp thoại mở/lưu file (`src-tauri/capabilities/default.json`), không có plugin fs/shell/http. Phiếu (`vouchers`, `voucher_lines`) chỉ được thêm, trigger chặn sửa/xoá.
 
 ### Dữ liệu trên Windows
 
@@ -60,18 +72,18 @@ npm run dev:web          # cầu RPC (127.0.0.1:8787) + Vite (http://localhost:1
 npm run tauri dev        # ứng dụng desktop (đọc WMS_DATABASE_URL)
 ```
 
-Lần chạy đầu: màn hình "Thiết lập lần đầu" tạo tài khoản quản trị; vào **Hệ thống → Dữ liệu mẫu** để nạp dữ liệu thử.
+Lần chạy đầu: màn hình "Thiết lập lần đầu" tạo tài khoản quản trị; vào **Hệ thống → Dữ liệu → Nạp dữ liệu mẫu** để nạp dữ liệu thử.
 
 ### Test
 
 ```bash
-DATABASE_URL=postgres://postgres:...@localhost/postgres cargo test -p wms-core   # 23 test, mỗi test 1 DB riêng
+DATABASE_URL=postgres://postgres:...@localhost/postgres cargo test -p wms-core   # test tích hợp, mỗi test 1 DB riêng
 npm run typecheck && npm test                                                  # TypeScript + vitest
 # E2E: chạy `npm run dev:web` với DB TRỐNG, rồi
 npm run test:e2e
 ```
 
-Các test backend gồm: ghi sổ đồng thời (10 phiếu xuất tranh nhau, đúng 6 thành công), chống ghi trùng, FEFO & giá vốn, bắt buộc lô/hạn dùng, tồn âm theo cài đặt + quyền, chuyển kho, đơn mua nhận một phần, kiểm kê, sổ kho chỉ thêm, khoá đăng nhập, phân quyền RPC, nhập/xuất file, sao lưu → khôi phục, chống SQL injection.
+Các test backend (`crates/wms-core/tests/kho.rs`) gồm: ghi phiếu và kiểm tra vị trí/loại phiếu, nhân viên ca chỉ thao tác trên khu của mình, kết ca (thất thoát + đền hàng + điều chỉnh bù âm + trả về kho), kiểm kê thiếu/thừa, 12 phiếu xuất đồng thời không bao giờ vượt tồn, chống ghi trùng, tài khoản/vai trò/khoá đăng nhập, dữ liệu mẫu khớp demo, sao lưu → khôi phục; sau mỗi test đối chiếu toàn bộ phiếu với tồn. Test E2E (`e2e/smoke.mjs`) chạy giao diện thật: thiết lập, dữ liệu mẫu, báo cáo, nhân viên mở ca → bán → kết ca thiếu hàng, thủ kho nhập/xuất + đền hàng, quản trị điều chỉnh/kiểm kê/danh mục/sao lưu, giao diện điện thoại.
 
 ## Build bộ cài Windows
 
@@ -113,8 +125,8 @@ wms-cli integrity --config $cfg          # đối chiếu sổ kho với tồn
 ## Giới hạn hiện tại (chưa làm)
 
 - **Bộ cài Windows chưa được chạy thử thật**: code được phát triển trên Linux. Phần Rust, giao diện và vỏ Tauri đã chạy và test trên Linux; script PowerShell, NSIS hooks và bộ cài chỉ được kiểm tra qua job CI Windows (cài im lặng, kiểm tra dịch vụ, health, backup, role không phải superuser). Cần thử lại trên máy Windows thật trước khi dùng.
-- Chưa có **giữ hàng (reservation)**: cột `reserved_quantity` có sẵn và được trừ khi phân bổ, nhưng chưa có nghiệp vụ đặt giữ.
-- **Mã vạch**: lưu, tìm và quét (máy quét dạng bàn phím) được; chưa in tem mã vạch dạng hình.
+- Bản v0.2 làm theo đúng phạm vi bản demo: **không có giá vốn/giá bán, hoá đơn, nhà cung cấp, đơn mua, lô/hạn dùng, xuất/nhập Excel, in chứng từ** (các chức năng này của v0.1 đã bỏ theo yêu cầu mới).
+- Ngày nghiệp vụ (số phiếu, báo cáo theo ngày) lấy theo giờ của máy tính chạy ứng dụng.
 - Không ký số (code signing) bộ cài: Windows SmartScreen sẽ cảnh báo.
 - Không có cập nhật tự động; cài bản mới đè lên bản cũ (dữ liệu giữ nguyên, migration tự chạy khi mở).
 - Một máy một người dùng tại một thời điểm (ứng dụng desktop, không phải client/server nhiều máy).

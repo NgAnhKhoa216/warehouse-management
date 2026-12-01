@@ -1,11 +1,10 @@
 import path from "node:path";
 import react from "@vitejs/plugin-react";
-import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 
 // Tauri expects a fixed port; the /rpc proxy is only used by the browser dev mode (npm run dev:web).
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react()],
   resolve: { alias: { "@": path.resolve(__dirname, "./src") } },
   clearScreen: false,
   server: {
