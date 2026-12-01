@@ -1,0 +1,36 @@
+[package]
+name = "wms-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Business logic, persistence and RPC dispatch for the warehouse management system"
+
+[dependencies]
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+rust_decimal.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+argon2 = { version = "0.5", features = ["std"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+csv = "1"
+calamine = "0.32"
+rust_xlsxwriter = "0.79"
+axum = { version = "0.7", optional = true }
+
+[features]
+# Dev-only HTTP bridge so the React UI can be driven from a normal browser (Playwright / `npm run dev:web`).
+dev-server = ["dep:axum"]
+
+[[bin]]
+name = "wms-dev-server"
+path = "src/bin/dev_server.rs"
+required-features = ["dev-server"]
+
+[[bin]]
+name = "wms-cli"
+path = "src/bin/cli.rs"
