@@ -30,11 +30,6 @@ fn voucher(loai: &str, tu: Option<i64>, den: Option<i64>, shift: Option<i64>, no
     }
 }
 
-async fn add_member(tx: &mut sqlx::PgConnection, shift: i64, employee: i64) -> AppResult<()> {
-    sqlx::query("INSERT INTO shift_members (shift_id, employee_id) VALUES ($1, $2)").bind(shift).bind(employee).execute(&mut *tx).await?;
-    Ok(())
-}
-
 pub async fn load(pool: &PgPool, user: &CurrentUser) -> AppResult<()> {
     let mut tx = pool.begin().await?;
     let n: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM products) + (SELECT count(*) FROM employees)").fetch_one(&mut *tx).await?;
@@ -115,38 +110,41 @@ pub async fn load(pool: &PgPool, user: &CurrentUser) -> AppResult<()> {
     first.ngay = Some(yesterday);
     kho::post_tx(&mut tx, user, &first, true).await?;
 
-    // yesterday: Nguyễn Văn An at Khu A, closed with counts (one shortage)
-    let s1: i64 = sqlx::query_scalar(
-        "INSERT INTO shifts (employee_id, khu_id, ngay, bat_dau) VALUES ($1,$2,$3, now() - interval '27 hours') RETURNING id",
-    )
-    .bind(emp[0])
-    .bind(khu[0])
-    .bind(yesterday)
-    .fetch_one(&mut *tx)
-    .await?;
-    add_member(&mut tx, s1, emp[0]).await?;
-    kho::post_tx(&mut tx, user, &voucher("XUAT_KHO_TONG_SANG_KHU", Some(kho), Some(khu[0]), Some(s1), Some("Nhận hàng đầu ca"), items(&[(p(1), 48), (p(3), 24), (p(7), 30)])), true).await?;
-    kho::post_tx(&mut tx, user, &voucher("BAN_RA", Some(khu[0]), None, Some(s1), None, items(&[(p(1), 30), (p(3), 15), (p(7), 22)])), true).await?;
+    // yesterday: the warehouse's working shift; Nguyễn Văn An sold at Khu A, the area was counted at the end of the day (one shortage)
+    let shift = |ngay, hours: i32| {
+        sqlx::query_scalar::<_, i64>(
+            "INSERT INTO shifts (khu_id, ngay, bat_dau, opened_by, employee_id) VALUES ($1,$2, now() - make_interval(hours => $3), $4, $5) RETURNING id",
+        )
+        .bind(kho)
+        .bind(ngay)
+        .bind(hours)
+        .bind(user.id)
+        .bind(user.employee_id)
+    };
+    let s1 = shift(yesterday, 27).fetch_one(&mut *tx).await?;
+    let mut v = voucher("XUAT_KHO_TONG_SANG_KHU", Some(kho), Some(khu[0]), Some(s1), Some("Nhận hàng đầu ngày"), items(&[(p(1), 48), (p(3), 24), (p(7), 30)]));
+    v.employee_id = Some(emp[0]);
+    kho::post_tx(&mut tx, user, &v, true).await?;
+    let mut v = voucher("BAN_RA", Some(khu[0]), None, Some(s1), None, items(&[(p(1), 30), (p(3), 15), (p(7), 22)]));
+    v.employee_id = Some(emp[0]);
+    kho::post_tx(&mut tx, user, &v, true).await?;
     let counts = [
         CountInput { product_id: p(1), so_luong_thuc_te: json!(16) },
         CountInput { product_id: p(7), so_luong_thuc_te: json!(5) },
     ];
-    kho::close_shift_tx(&mut tx, user, s1, &counts).await?;
+    kho::return_area_tx(&mut tx, user, khu[0], &counts).await?;
+    sqlx::query("UPDATE shifts SET da_chot = true, ket_thuc = now() - interval '16 hours', closed_by = $2 WHERE id = $1").bind(s1).bind(user.id).execute(&mut *tx).await?;
 
-    // today: Trần Thị Bình is working at Khu B
-    let s2: i64 = sqlx::query_scalar("INSERT INTO shifts (employee_id, khu_id, ngay, bat_dau) VALUES ($1,$2,$3, now() - interval '3 hours') RETURNING id")
-        .bind(emp[1])
-        .bind(khu[1])
-        .bind(today)
-        .fetch_one(&mut *tx)
-        .await?;
-    // Bình and Cường share today's shift at Khu B
-    add_member(&mut tx, s2, emp[1]).await?;
-    add_member(&mut tx, s2, emp[2]).await?;
-    kho::post_tx(&mut tx, user, &voucher("XUAT_KHO_TONG_SANG_KHU", Some(kho), Some(khu[1]), Some(s2), Some("Nhận hàng đầu ca"), items(&[(p(2), 24), (p(4), 36), (p(9), 20)])), true).await?;
-    kho::post_tx(&mut tx, user, &voucher("BAN_RA", Some(khu[1]), None, Some(s2), None, items(&[(p(4), 14), (p(9), 6)])), true).await?;
+    // today: the shift is open; Trần Thị Bình and Lê Hoàng Cường work at Khu B
+    let s2 = shift(today, 3).fetch_one(&mut *tx).await?;
+    let mut v = voucher("XUAT_KHO_TONG_SANG_KHU", Some(kho), Some(khu[1]), Some(s2), Some("Nhận hàng đầu ngày"), items(&[(p(2), 24), (p(4), 36), (p(9), 20)]));
+    v.employee_id = Some(emp[1]);
+    kho::post_tx(&mut tx, user, &v, true).await?;
+    let mut v = voucher("BAN_RA", Some(khu[1]), None, Some(s2), None, items(&[(p(4), 14), (p(9), 6)]));
+    v.employee_id = Some(emp[2]);
+    kho::post_tx(&mut tx, user, &v, true).await?;
 
-    // area assignments: An works Khu A, Bình and Cường Khu B (shifts open by themselves on login)
+    // area assignments: An works Khu A, Bình and Cường Khu B
     for (e, k) in [(emp[0], khu[0]), (emp[1], khu[1]), (emp[2], khu[1])] {
         sqlx::query("UPDATE employees SET khu_id = $2 WHERE id = $1").bind(e).bind(k).execute(&mut *tx).await?;
     }

@@ -278,3 +278,8 @@ h1{font-size:1.35rem}
 .page{padding:20px 24px}
 .toasts{top:16px;right:16px;bottom:auto;left:auto;align-items:flex-end}
 }
+.perm-group{border:1px solid var(--line);border-radius:var(--r-sm);padding:4px 12px 8px;margin:0}
+.perm-group legend{font-weight:650;font-size:.85rem;color:var(--ink-2);padding:0 4px}
+.perm-group .check{min-height:36px}
+.perm-group .check input{width:18px;height:18px}
+.btn.neg{color:var(--mat)}

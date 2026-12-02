@@ -97,8 +97,6 @@ async fn dispatch_inner(ctx: &Ctx, method: &str, params: &Value) -> AppResult<Va
         "auth.login" => {
             let u = auth::login(&pool, &p(params)?).await?;
             *ctx.session.write().await = Some(u.id);
-            // first login of the day opens the shift; a failure here must not block the login
-            let _ = kho::auto_open_shift(&pool, &u).await;
             return to_json(u);
         }
         "auth.logout" => {
@@ -134,23 +132,33 @@ async fn dispatch_inner(ctx: &Ctx, method: &str, params: &Value) -> AppResult<Va
         "danhmuc.save_product" => { need!("danhmuc.sua"); catalog::save_product(&pool, u, p(params)?).await? }
         "danhmuc.save_location" => { need!("danhmuc.sua"); catalog::save_location(&pool, u, p(params)?).await? }
         "danhmuc.save_employee" => { need!("danhmuc.sua"); catalog::save_employee(&pool, u, p(params)?).await? }
+        "danhmuc.delete" => {
+            need!("danhmuc.xoa");
+            #[derive(Deserialize)]
+            struct D { kind: String, id: i64 }
+            let d: D = p(params)?;
+            catalog::delete(&pool, u, &d.kind, d.id).await?
+        }
+        "quyen.list" => { need!("he_thong"); catalog::role_permissions(&pool).await? }
+        "quyen.save" => catalog::save_role_permissions(&pool, u, p(params)?).await?,
 
         // phiếu, ca, kiểm kê
         "kho.stock" => kho::stock(&pool, p(params)?).await?,
         "kho.post" => kho::post(&pool, u, p(params)?).await?,
-        "ca.current" => kho::current_shift(&pool, u).await?,
-        "ca.khu" => {
-            #[derive(Deserialize)]
-            struct K { khu_id: i64 }
-            kho::area_shift(&pool, p::<K>(params)?.khu_id).await?
-        }
+        "ca.current" => kho::current_shift(&pool).await?,
+        "ca.mo" => kho::open_shift(&pool, u).await?,
         "ca.list" => kho::shift_list(&pool, p(params)?).await?,
-        "khu.nhan_vien" => kho::set_area_staff(&pool, u, p(params)?).await?,
-        "ca.close" => {
+        "ca.ket" => {
             #[derive(Deserialize)]
-            struct C { shift_id: i64, #[serde(default)] counts: Vec<kho::CountInput> }
+            struct C { shift_id: i64 }
+            kho::close_shift(&pool, u, p::<C>(params)?.shift_id).await?
+        }
+        "khu.nhan_vien" => kho::set_area_staff(&pool, u, p(params)?).await?,
+        "kiemke.tra_kho" => {
+            #[derive(Deserialize)]
+            struct C { khu_id: i64, #[serde(default)] counts: Vec<kho::CountInput> }
             let c: C = p(params)?;
-            kho::close_shift(&pool, u, c.shift_id, &c.counts).await?
+            kho::return_area(&pool, u, c.khu_id, &c.counts).await?
         }
         "kiemke.ghi" => kho::stock_count(&pool, u, p(params)?).await?,
         "lichsu.list" => kho::movements(&pool, u, p(params)?).await?,

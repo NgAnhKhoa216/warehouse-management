@@ -39,4 +39,4 @@ export const norm = (s = "") =>
 
 export const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
-export const START_PAGE: Record<string, string> = { NHAN_VIEN: "ca", THU_KHO: "kho", QUAN_LY: "baocao", ADMIN: "baocao" };
+export const START_PAGE: Record<string, string> = { NHAN_VIEN: "ca", THU_KHO: "calam", QUAN_LY: "baocao", ADMIN: "baocao" };

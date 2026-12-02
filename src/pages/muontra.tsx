@@ -13,12 +13,13 @@ const KINDS = [
 ];
 
 export function MuonTraPage() {
-  const { branches, locations } = useApp();
+  const { branches, locations, can } = useApp();
+  const kinds = KINDS.filter((x) => can(`phieu.${x.value}`));
   const kho = khoTong(locations);
   const active = branches.filter((b) => b.dang_hoat_dong);
-  const [tab, setTab] = useState("MUON_VAO");
+  const [tab, setTab] = useState(kinds[0]?.value ?? "no");
   const [branch, setBranch] = useState<number | null>(active[0]?.id ?? null);
-  const k = KINDS.find((x) => x.value === tab);
+  const k = kinds.find((x) => x.value === tab);
   const name = active.find((b) => b.id === branch)?.ten ?? "";
   return (
     <div className="page page-flow">
@@ -34,7 +35,7 @@ export function MuonTraPage() {
             <span className="field-label">Chi nhánh</span>
             <Chips label="Chi nhánh" value={branch} onChange={setBranch} options={active.map((b) => ({ value: b.id, label: b.ten }))} />
           </div>
-          <Tabs tabs={[...KINDS.map((x) => ({ value: x.value, label: x.label })), { value: "no", label: "Công nợ hàng" }]} value={tab} onChange={setTab} />
+          <Tabs tabs={[...kinds.map((x) => ({ value: x.value, label: x.label })), { value: "no", label: "Công nợ hàng" }]} value={tab} onChange={setTab} />
           {k && branch && (
             <QuickEntry key={`${tab}-${branch}`} tone={k.tone} sourceId={k.inbound ? null : kho.id} limited={!kho.cho_phep_ton_am}
               actionLabel={k.action} doneLabel={k.done} notePlaceholder="Ghi chú (người giao/nhận, số chứng từ…)"

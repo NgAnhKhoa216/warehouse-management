@@ -3,7 +3,7 @@ import { call } from "@/lib/api";
 import { ROLES, START_PAGE } from "@/lib/kho";
 import { ChangePasswordSheet, ConnectionErrorPage, ForcedPasswordChange, LoginPage, SetupPage } from "@/pages/auth";
 import { DanhMucPage, HeThongPage } from "@/pages/admin";
-import { CaPage, ChuyenPage, DieuChinhPage, KhoPage, KhuPage, KiemKePage } from "@/pages/ops";
+import { CaLamViecPage, ChuyenPage, DieuChinhPage, KhoPage, KhuPage, KhuCuaToiPage, KiemKePage } from "@/pages/ops";
 import { BaoCaoPage, LichSuPage } from "@/pages/reports";
 import { MuonTraPage } from "@/pages/muontra";
 import { useAuth } from "@/stores/auth";
@@ -12,7 +12,8 @@ import { AppCtx, Empty, Toasts, toastError } from "@/ui";
 
 // Menu as in the demo; visibility follows the permissions the backend reports (checked again in Rust).
 const PAGES: { key: string; label: string; icon: string; perm: string | null; C: () => React.ReactNode }[] = [
-  { key: "ca", label: "Ca của tôi", icon: "◉", perm: "ca.cua_toi", C: CaPage },
+  { key: "calam", label: "Ca làm việc", icon: "◷", perm: "ca.chot_khac", C: CaLamViecPage },
+  { key: "ca", label: "Khu của tôi", icon: "◉", perm: "ca.cua_toi", C: KhuCuaToiPage },
   { key: "kho", label: "Kho tổng", icon: "▦", perm: "kho.van_hanh", C: KhoPage },
   { key: "khu", label: "Theo khu", icon: "◧", perm: "kho.van_hanh", C: KhuPage },
   { key: "chuyen", label: "Luân chuyển", icon: "⇄", perm: "kho.van_hanh", C: ChuyenPage },

@@ -76,20 +76,20 @@ try {
   await page.locator("table").getByText("Bánh mì que").waitFor();
   await shot("baocao-doichieu");
   await page.getByRole("tab", { name: "Thất thoát" }).click();
-  await page.locator(".loss-row").filter({ hasText: "Nguyễn Văn An" }).waitFor();
+  await page.locator(".loss-row").filter({ hasText: "Lầu 1 - Khu A" }).waitFor();
   await shot("baocao-thatthoat");
 
   step("every menu opens");
-  for (const label of ["Ca của tôi", "Kho tổng", "Theo khu", "Luân chuyển", "Kiểm kê", "Điều chỉnh", "Lịch sử", "Danh mục"]) {
+  for (const label of ["Ca làm việc", "Khu của tôi", "Kho tổng", "Theo khu", "Luân chuyển", "Kiểm kê", "Điều chỉnh", "Lịch sử", "Danh mục"]) {
     await nav(label);
     await page.locator("main .page").first().waitFor();
     await page.waitForTimeout(250);
   }
   await logout();
 
-  step("nv01: the shift opens on first login, receive and sell");
+  step("nv01: works in the assigned area without a shift, receive and sell");
   await firstLogin("nv01");
-  await page.getByText("Đang trong ca").waitFor();
+  await page.getByText(/Khu của tôi ·/).waitFor();
   await page.getByRole("heading", { name: "Lầu 1 - Khu A" }).waitFor();
   await page.locator(".action").filter({ hasText: "Nhận thêm" }).click();
   await pick("Coca-Cola", 24);
@@ -110,17 +110,17 @@ try {
   await shot("nv-lichsu");
   await logout();
 
-  step("nv02 shares a dated shift with nv03");
+  step("nv02 works in Khu B");
   await firstLogin("nv02");
-  await page.getByText("Đang trong ca").waitFor();
   await page.getByRole("heading", { name: "Lầu 1 - Khu B" }).waitFor();
-  await page.locator(".shift-banner").getByText("Lê Hoàng Cường").waitFor();
   await page.locator(".shift-banner").getByText(/\d{2}\/\d{2}\/\d{4}/).waitFor();
   await logout();
 
-  step("thukho: receive from supplier, send to an area");
+  step("thukho: receive from supplier, send to an area, end the day, close and reopen the shift");
   await firstLogin("thukho");
-  await page.getByRole("heading", { name: "Kho tổng" }).waitFor();
+  await page.getByRole("heading", { name: "Ca làm việc" }).waitFor();
+  await page.getByText(/Đang trong ca ·/).waitFor();
+  await nav("Kho tổng");
   await pick("Sting", 48);
   await slip().getByPlaceholder(/Nhà cung cấp/).fill("HĐ 0001");
   await slip().getByRole("button", { name: /Ghi nhập kho/ }).click();
@@ -130,21 +130,31 @@ try {
   await pick("Sting", 6);
   await slip().getByRole("button", { name: /Xuất sang khu/ }).click();
   await toast(/Đã xuất/);
-  // end of day: the warehouse counts what Khu A brings back, takes it in and closes the shift
+  // end of day: the warehouse counts what Khu A brings back and takes it in
   await nav("Kiểm kê");
   await page.getByRole("radio", { name: "Lầu 1 - Khu A" }).click();
-  await page.getByRole("heading", { name: "Kiểm kê & kết ca" }).waitFor();
+  await page.getByRole("button", { name: /Đếm & nhận hết hàng về kho/ }).click();
+  await page.getByRole("heading", { name: "Đếm & nhận hàng về kho" }).waitFor();
   // Coca: 14 on record, counted 13 → shortage 1; Aquafina left as "đủ"
   await page.locator(".count-row").filter({ hasText: "Coca-Cola" }).locator(".count-val").click();
   for (const ch of "13") await page.locator(".numpad").getByRole("button", { name: ch, exact: true }).click();
   await page.locator(".sheet").getByRole("button", { name: "Lưu số đếm" }).click();
   await page.locator(".count-row").filter({ hasText: "Coca-Cola" }).getByText("Thiếu 1").waitFor();
-  await shot("thukho-ketca");
-  await page.getByRole("button", { name: "Nhập hàng về kho và kết ca" }).click();
-  await page.locator(".sheet").getByRole("button", { name: "Kết ca", exact: true }).click();
-  await page.getByRole("heading", { name: "Đã kết ca" }).waitFor();
+  await page.getByRole("button", { name: "Nhập hàng về kho", exact: true }).click();
+  await page.locator(".sheet").getByRole("button", { name: "Xác nhận" }).click();
+  await page.getByRole("heading", { name: "Đã nhận hàng về kho" }).waitFor();
   await page.getByText("Hàng thiếu được ghi thất thoát").waitFor();
   await page.getByRole("button", { name: "Xong" }).click();
+  await nav("Ca làm việc");
+  await page.locator(".shift-banner").getByRole("button", { name: "Kết ca" }).click();
+  await page.locator(".sheet").getByText(/Các khu còn hàng chưa nhận về kho: .*Lầu 1 - Khu B/).waitFor();
+  await shot("thukho-ketca");
+  await page.locator(".sheet").getByRole("button", { name: "Kết ca", exact: true }).click();
+  await toast(/Đã kết ca/);
+  await page.getByRole("button", { name: "Mở ca" }).click();
+  await toast(/Đã mở ca/);
+  await page.getByText(/Phạm Thủ Kho/).first().waitFor();
+  await shot("thukho-calamviec");
   await nav("Kho tổng");
   await page.getByRole("tab", { name: "Khu đền hàng" }).click();
   await page.locator(".dh-group").filter({ hasText: "Lầu 1 - Khu A" }).getByText(/Nhân viên ca: Nguyễn Văn An/).first().waitFor();
@@ -181,6 +191,16 @@ try {
   await toast(/Đã lưu sản phẩm/);
   await page.getByText("Trà sữa trân châu").waitFor();
   await shot("admin-danhmuc");
+  // a used product can only be stopped; a new one can be deleted
+  await page.locator(".cat-list li").filter({ hasText: "Pepsi" }).getByRole("button", { name: "Xoá" }).click();
+  const before = errors.length;
+  await page.locator(".sheet").getByRole("button", { name: "Xoá" }).click();
+  await toast(/Hãy dùng Ngưng/);
+  errors.splice(before); // the refused delete logs its 400 response
+  await page.locator(".cat-list li").filter({ hasText: "Trà sữa trân châu" }).getByRole("button", { name: "Xoá" }).click();
+  await page.locator(".sheet").getByRole("button", { name: "Xoá" }).click();
+  await toast(/Đã xoá sản phẩm/);
+  await page.getByText("Trà sữa trân châu").waitFor({ state: "detached" });
   await nav("Hệ thống");
   await page.getByRole("button", { name: "Sao lưu ngay" }).click();
   await toast(/Đã sao lưu/);
@@ -192,35 +212,39 @@ try {
   await page.locator("table").getByText("Mở ca", { exact: true }).first().waitFor();
   if (await page.getByRole("columnheader", { name: "Chi tiết" }).count()) throw new Error("audit details must be hidden");
   await shot("admin-nhatky");
+  await page.getByRole("tab", { name: "Phân quyền" }).click();
+  await page.getByRole("tab", { name: "Quản lý" }).click();
+  await page.getByRole("checkbox", { name: /Thêm \/ sửa danh mục/ }).check();
+  await page.getByRole("button", { name: "Lưu quyền cho Quản lý" }).click();
+  await toast(/Đã lưu quyền cho Quản lý/);
+  await shot("admin-phanquyen");
 
   step("admin: assign staff to an area in Theo khu");
   await nav("Theo khu");
   await page.getByRole("radio", { name: "Lầu 2 - Food court" }).click();
-  await page.getByText(/Ca tự mở khi nhân viên phụ trách đăng nhập/).waitFor();
+  await page.getByRole("heading", { name: "Nhân viên phụ trách khu" }).waitFor();
   await page.getByRole("checkbox", { name: /Nguyễn Văn An/ }).click();
   await page.getByRole("button", { name: "Lưu phân khu (1 nhân viên)" }).click();
   await toast(/Đã phân nhân viên cho Lầu 2/);
   await page.getByRole("checkbox", { name: /Nguyễn Văn An/, checked: true }).waitFor();
-  await page.getByText("Lịch sử ca (14 ngày)").waitFor();
   await shot("admin-theokhu-ca");
-  await page.getByRole("radio", { name: "Lầu 1 - Khu A" }).click();
-  await page.getByRole("cell", { name: /\d{2}:\d{2} · / }).first().waitFor();
-  await shot("admin-lichsu-ca");
 
   step("admin: end-of-day count of an area");
   await nav("Kiểm kê");
   await page.getByRole("radio", { name: "Lầu 1 - Khu B" }).click();
-  await page.getByRole("heading", { name: "Kiểm kê & kết ca" }).waitFor();
+  await page.getByRole("button", { name: /Đếm & nhận hết hàng về kho/ }).click();
   await page.locator(".count-row").filter({ hasText: "Pepsi" }).locator(".count-val").click();
   for (const ch of "20") await page.locator(".numpad").getByRole("button", { name: ch, exact: true }).click();
   await page.locator(".sheet").getByRole("button", { name: "Lưu số đếm" }).click();
-  await page.getByRole("button", { name: "Nhập hàng về kho và kết ca" }).click();
-  await page.locator(".sheet").getByRole("button", { name: "Kết ca", exact: true }).click();
+  await page.getByRole("button", { name: "Nhập hàng về kho", exact: true }).click();
+  await page.locator(".sheet").getByRole("button", { name: "Xác nhận" }).click();
   await page.locator(".stock-list li").filter({ hasText: "Pepsi" }).getByText("−2").waitFor();
   await page.getByRole("button", { name: "Xong" }).click();
-  // the closed area is counted like any place now
+  // a plain count leaves the goods in the area
   await page.getByRole("radio", { name: "Lầu 1 - Khu B" }).click();
+  await page.getByRole("button", { name: "Chỉ kiểm kê, để hàng tại khu" }).click();
   await page.getByText(/Thiếu hàng sẽ ghi cho/).waitFor();
+  await page.getByRole("button", { name: "Ghi kiểm kê" }).waitFor();
   await nav("Kho tổng");
   await page.getByRole("tab", { name: "Khu đền hàng" }).click();
   await page.locator(".dh-group").filter({ hasText: "Lầu 1 - Khu B" }).waitFor();
@@ -239,6 +263,14 @@ try {
   await page.getByRole("tab", { name: "Công nợ hàng" }).click();
   await page.locator(".stock-list li").filter({ hasText: "mình đang nợ họ" }).filter({ hasText: "6" }).waitFor();
   await shot("admin-muontra");
+
+  step("quanly: gets catalog editing once the admin allows it");
+  await logout();
+  await firstLogin("quanly");
+  await nav("Danh mục");
+  await page.getByRole("button", { name: "Thêm sản phẩm" }).waitFor();
+  await logout();
+  await login("admin", "Admin1234");
 
   step("phone layout");
   await page.setViewportSize({ width: 390, height: 844 });

@@ -203,6 +203,10 @@ pub async fn save_employee(pool: &PgPool, user: &CurrentUser, e: EmployeeInput) 
         if !ROLES.contains(&r) {
             return Err(validation(format!("Vai trò không hợp lệ: {r}")));
         }
+        // managers given "danhmuc.sua" must not be able to create administrators
+        if r == "ADMIN" && !user.has("he_thong") {
+            return Err(AppError::Forbidden("he_thong".into()));
+        }
     }
     let password = e.password.as_deref().filter(|s| !s.is_empty());
     let hash = password.map(hash_password).transpose()?;
@@ -271,6 +275,9 @@ pub async fn save_employee(pool: &PgPool, user: &CurrentUser, e: EmployeeInput) 
             .bind(uid)
             .fetch_one(&mut *tx)
             .await?;
+            if is_admin && !user.has("he_thong") {
+                return Err(AppError::Forbidden("he_thong".into()));
+            }
             let loses_admin = is_admin && (!active || role.is_some_and(|r| r != "ADMIN"));
             if loses_admin && active_admins_excluding(&mut tx, uid).await? == 0 {
                 return Err(validation("Phải còn ít nhất một quản trị viên đang hoạt động"));
@@ -310,4 +317,124 @@ pub async fn save_employee(pool: &PgPool, user: &CurrentUser, e: EmployeeInput) 
     .await?;
     tx.commit().await?;
     Ok(json!({"id": id}))
+}
+
+// ==================================================================== delete
+
+/// Deletes a catalog entry that was never used. Anything with vouchers, shifts or compensations is kept
+/// (the history must stay complete) and the user is told to use "Ngưng" instead.
+pub async fn delete(pool: &PgPool, user: &CurrentUser, kind: &str, id: i64) -> AppResult<Value> {
+    let mut tx = pool.begin().await?;
+    let (label, name): (&str, Option<String>) = match kind {
+        "product" => ("sản phẩm", sqlx::query_scalar("SELECT ten_hang FROM products WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?),
+        "location" => {
+            let row: Option<(String, String)> = sqlx::query_as("SELECT ten, loai FROM locations WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?;
+            if row.as_ref().is_some_and(|(_, loai)| loai == "KHO_TONG") {
+                return Err(validation("Không xoá được kho tổng"));
+            }
+            ("khu/chi nhánh", row.map(|(t, _)| t))
+        }
+        "employee" => {
+            let acc: Option<(Uuid, bool)> = sqlx::query_as(
+                "SELECT u.id, EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id AND r.code = 'ADMIN')
+                 FROM users u WHERE u.employee_id = $1",
+            )
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some((uid, is_admin)) = acc {
+                if uid == user.id {
+                    return Err(validation("Không thể xoá tài khoản đang đăng nhập"));
+                }
+                if is_admin && !user.has("he_thong") {
+                    return Err(AppError::Forbidden("he_thong".into()));
+                }
+                if is_admin && active_admins_excluding(&mut tx, uid).await? == 0 {
+                    return Err(validation("Phải còn ít nhất một quản trị viên đang hoạt động"));
+                }
+            }
+            ("nhân viên", sqlx::query_scalar("SELECT ten FROM employees WHERE id = $1").bind(id).fetch_optional(&mut *tx).await?)
+        }
+        _ => return Err(validation("Loại danh mục không hợp lệ")),
+    };
+    let name = name.ok_or_else(|| AppError::NotFound(label.into()))?;
+    let res: Result<(), sqlx::Error> = async {
+        match kind {
+            "product" => {
+                sqlx::query("DELETE FROM stock_balances WHERE product_id = $1 AND so_luong = 0").bind(id).execute(&mut *tx).await?;
+                sqlx::query("DELETE FROM products WHERE id = $1").bind(id).execute(&mut *tx).await?;
+            }
+            "location" => {
+                sqlx::query("UPDATE employees SET khu_id = NULL WHERE khu_id = $1").bind(id).execute(&mut *tx).await?;
+                sqlx::query("DELETE FROM stock_balances WHERE location_id = $1 AND so_luong = 0").bind(id).execute(&mut *tx).await?;
+                sqlx::query("DELETE FROM locations WHERE id = $1").bind(id).execute(&mut *tx).await?;
+            }
+            _ => {
+                let uid: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE employee_id = $1").bind(id).fetch_optional(&mut *tx).await?;
+                if let Some(uid) = uid {
+                    sqlx::query("DELETE FROM users WHERE id = $1").bind(uid).execute(&mut *tx).await?;
+                }
+                sqlx::query("DELETE FROM employees WHERE id = $1").bind(id).execute(&mut *tx).await?;
+            }
+        }
+        Ok(())
+    }
+    .await;
+    match res {
+        Err(sqlx::Error::Database(db)) if db.code().as_deref() == Some("23503") => {
+            return Err(AppError::Conflict(format!("Không xoá được {label} “{name}” vì đã có phiếu, ca hoặc khoản đền hàng liên quan. Hãy dùng Ngưng.")));
+        }
+        Err(e) => return Err(e.into()),
+        Ok(()) => {}
+    }
+    audit::log(&mut tx, Some(user.id), "DELETE", kind, Some(id.to_string()), json!({"ten": name})).await?;
+    tx.commit().await?;
+    Ok(json!({"ok": true}))
+}
+
+// ==================================================================== phân quyền
+
+/// Every permission and which roles have it (Hệ thống → Phân quyền).
+pub async fn role_permissions(pool: &PgPool) -> AppResult<Value> {
+    Ok(sqlx::query_scalar(
+        "SELECT jsonb_build_object(
+           'permissions', (SELECT jsonb_agg(jsonb_build_object('code', code, 'module', module, 'description', description) ORDER BY module, code) FROM permissions),
+           'roles', (SELECT jsonb_agg(jsonb_build_object('code', r.code, 'name', r.name,
+                       'permissions', (SELECT COALESCE(jsonb_agg(rp.permission_code ORDER BY rp.permission_code), '[]') FROM role_permissions rp WHERE rp.role_id = r.id))
+                     ORDER BY array_position(ARRAY['ADMIN','QUAN_LY','THU_KHO','NHAN_VIEN'], r.code)) FROM roles r))",
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+#[derive(Deserialize)]
+pub struct RolePermissions {
+    pub role: String,
+    pub permissions: Vec<String>,
+}
+
+/// Replaces the permissions of a non-admin role. "he_thong" stays with administrators only.
+pub async fn save_role_permissions(pool: &PgPool, user: &CurrentUser, req: RolePermissions) -> AppResult<Value> {
+    user.require("he_thong")?;
+    if req.role == "ADMIN" || !ROLES.contains(&req.role.as_str()) {
+        return Err(validation("Chỉ chỉnh quyền được cho Quản lý, Thủ kho và Nhân viên ca"));
+    }
+    if req.permissions.iter().any(|p| p == "he_thong") {
+        return Err(validation("Quyền Hệ thống chỉ dành cho Quản trị"));
+    }
+    let mut tx = pool.begin().await?;
+    let role_id: Uuid = sqlx::query_scalar("SELECT id FROM roles WHERE code = $1").bind(&req.role).fetch_one(&mut *tx).await?;
+    sqlx::query("DELETE FROM role_permissions WHERE role_id = $1").bind(role_id).execute(&mut *tx).await?;
+    let n = sqlx::query("INSERT INTO role_permissions (role_id, permission_code) SELECT $1, code FROM permissions WHERE code = ANY($2)")
+        .bind(role_id)
+        .bind(&req.permissions)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if n as usize != req.permissions.len() {
+        return Err(validation("Có quyền không hợp lệ"));
+    }
+    audit::log(&mut tx, Some(user.id), "PERMISSIONS", "role", Some(req.role.clone()), json!({"permissions": req.permissions})).await?;
+    tx.commit().await?;
+    role_permissions(pool).await
 }

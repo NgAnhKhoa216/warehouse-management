@@ -163,49 +163,26 @@ fn check_side(t: &VoucherType, side: Side, loc: Option<&Loc>, tu: bool) -> AppRe
 #[derive(Clone, Copy)]
 struct Shift {
     id: i64,
-    employee_id: i64,
-    khu_id: i64,
     ngay: NaiveDate,
     da_chot: bool,
 }
 
 async fn shift_by_id(conn: &mut PgConnection, id: i64) -> AppResult<Option<Shift>> {
-    let r: Option<(i64, i64, i64, NaiveDate, bool)> =
-        sqlx::query_as("SELECT id, employee_id, khu_id, ngay, da_chot FROM shifts WHERE id = $1 FOR UPDATE")
+    let r: Option<(i64, NaiveDate, bool)> =
+        sqlx::query_as("SELECT id, ngay, da_chot FROM shifts WHERE id = $1 FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut *conn)
             .await?;
-    Ok(r.map(|(id, employee_id, khu_id, ngay, da_chot)| Shift { id, employee_id, khu_id, ngay, da_chot }))
+    Ok(r.map(|(id, ngay, da_chot)| Shift { id, ngay, da_chot }))
 }
 
-async fn open_shift_of_khu(conn: &mut PgConnection, khu_id: i64) -> AppResult<Option<Shift>> {
-    let id: Option<i64> = sqlx::query_scalar("SELECT id FROM shifts WHERE khu_id = $1 AND NOT da_chot").bind(khu_id).fetch_optional(&mut *conn).await?;
+/// The warehouse's open working shift, if any (at most one is open).
+async fn open_kho_shift(conn: &mut PgConnection) -> AppResult<Option<Shift>> {
+    let id: Option<i64> = sqlx::query_scalar("SELECT id FROM shifts WHERE NOT da_chot ORDER BY id LIMIT 1").fetch_optional(&mut *conn).await?;
     match id {
         Some(id) => shift_by_id(conn, id).await,
         None => Ok(None),
     }
-}
-
-/// The open shift the employee works in (as a member; the leader is a member too).
-async fn open_shift_of_employee(conn: &mut PgConnection, employee_id: i64) -> AppResult<Option<Shift>> {
-    let id: Option<i64> = sqlx::query_scalar(
-        "SELECT s.id FROM shifts s JOIN shift_members m ON m.shift_id = s.id WHERE m.employee_id = $1 AND NOT s.da_chot LIMIT 1",
-    )
-    .bind(employee_id)
-    .fetch_optional(&mut *conn)
-    .await?;
-    match id {
-        Some(id) => shift_by_id(conn, id).await,
-        None => Ok(None),
-    }
-}
-
-async fn is_member(conn: &mut PgConnection, shift_id: i64, employee_id: Option<i64>) -> AppResult<bool> {
-    Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM shift_members WHERE shift_id = $1 AND employee_id = $2)")
-        .bind(shift_id)
-        .bind(employee_id)
-        .fetch_one(&mut *conn)
-        .await?)
 }
 
 /// Validates and posts one voucher inside the caller's transaction.
@@ -288,16 +265,21 @@ pub async fn post_tx(conn: &mut PgConnection, user: &CurrentUser, v: &VoucherInp
         user.require(&format!("phieu.{}", t.code)).map_err(|_| AppError::Forbidden("Bạn không có quyền tạo loại phiếu này".into()))?;
         if !user.has("phieu.ngoai_ca") {
             let emp = user.employee_id.ok_or_else(|| AppError::Forbidden("Tài khoản chưa gắn với nhân viên".into()))?;
-            let s = open_shift_of_employee(conn, emp).await?.ok_or_else(|| AppError::Conflict("Bạn chưa có ca đang mở (chưa được phân khu, hoặc kho đã kết ca hôm nay)".into()))?;
+            let khu: Option<i64> = sqlx::query_scalar(
+                "SELECT e.khu_id FROM employees e JOIN locations l ON l.id = e.khu_id WHERE e.id = $1 AND l.loai = 'KHU_LAU' AND l.dang_hoat_dong",
+            )
+            .bind(emp)
+            .fetch_optional(&mut *conn)
+            .await?;
+            let khu = khu.ok_or_else(|| AppError::Conflict("Bạn chưa được phân khu. Quản lý chọn trong mục Theo khu.".into()))?;
             let own = match t.code {
-                "XUAT_KHO_TONG_SANG_KHU" => v.den_vi_tri == Some(s.khu_id),
-                "LUAN_CHUYEN" | "BAN_RA" | "TRA_VE_KHO_TONG" => v.tu_vi_tri == Some(s.khu_id),
+                "XUAT_KHO_TONG_SANG_KHU" => v.den_vi_tri == Some(khu),
+                "LUAN_CHUYEN" | "BAN_RA" | "TRA_VE_KHO_TONG" => v.tu_vi_tri == Some(khu),
                 _ => false,
             };
             if !own {
-                return Err(AppError::Forbidden("Nhân viên ca chỉ được thao tác trên khu của ca mình".into()));
+                return Err(AppError::Forbidden("Nhân viên khu chỉ được thao tác trên khu được phân".into()));
             }
-            shift = Some(s);
             acting_emp = Some(emp);
         }
     }
@@ -307,15 +289,12 @@ pub async fn post_tx(conn: &mut PgConnection, user: &CurrentUser, v: &VoucherInp
         shift = Some(shift_by_id(conn, id).await?.ok_or_else(|| validation("Không tìm thấy ca"))?);
     }
     if shift.is_none() {
-        let khu = [&tu, &den].into_iter().flatten().find(|l| l.loai == "KHU_LAU").map(|l| l.id);
-        if let Some(khu) = khu {
-            shift = open_shift_of_khu(conn, khu).await?;
-        }
+        shift = open_kho_shift(conn).await?;
     }
     let input_emp = v.employee_id.filter(|_| trusted);
     let (ngay, employee_id, shift_id) = match shift {
         Some(s) if s.da_chot => return Err(AppError::Conflict("Ca đã chốt, không thể ghi thêm phiếu".into())),
-        Some(s) => (s.ngay, input_emp.or(acting_emp).or(Some(s.employee_id)), Some(s.id)),
+        Some(s) => (s.ngay, input_emp.or(acting_emp).or(user.employee_id), Some(s.id)),
         None => (v.ngay.filter(|_| internal).unwrap_or_else(today), input_emp.or(user.employee_id), None),
     };
 
@@ -426,25 +405,15 @@ pub async fn post(pool: &PgPool, user: &CurrentUser, v: VoucherInput) -> AppResu
 
 const SHIFT_JSON: &str = "SELECT to_jsonb(s) || jsonb_build_object('thoi_gian_bat_dau', s.bat_dau, 'thoi_gian_ket_thuc', s.ket_thuc,
        'khu', to_jsonb(l), 'khu_ten', l.ten,
+       'nguoi_mo', (SELECT full_name FROM users WHERE id = s.opened_by),
+       'nguoi_ket', (SELECT full_name FROM users WHERE id = s.closed_by),
        'members', (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', e.id, 'ma_nv', e.ma_nv, 'ten', e.ten) ORDER BY e.ten), '[]')
                    FROM shift_members m JOIN employees e ON e.id = m.employee_id WHERE m.shift_id = s.id))
      FROM shifts s JOIN locations l ON l.id = s.khu_id";
 
-async fn shift_json(pool: &PgPool, filter: &str, id: i64) -> AppResult<Value> {
-    // `filter` is one of the fixed WHERE clauses below, never user input
-    Ok(sqlx::query_scalar(&format!("{SHIFT_JSON} WHERE {filter}")).bind(id).fetch_optional(pool).await?.unwrap_or(Value::Null))
-}
-
-/// The open shift the current user works in.
-pub async fn current_shift(pool: &PgPool, user: &CurrentUser) -> AppResult<Value> {
-    let Some(emp) = user.employee_id else { return Ok(Value::Null) };
-    auto_open_shift(pool, user).await?;
-    shift_json(pool, "s.id = (SELECT m.shift_id FROM shift_members m JOIN shifts x ON x.id = m.shift_id WHERE m.employee_id = $1 AND NOT x.da_chot LIMIT 1)", emp).await
-}
-
-/// The open shift of an area (Theo khu).
-pub async fn area_shift(pool: &PgPool, khu_id: i64) -> AppResult<Value> {
-    shift_json(pool, "s.khu_id = $1 AND NOT s.da_chot", khu_id).await
+/// The warehouse's open working shift.
+pub async fn current_shift(pool: &PgPool) -> AppResult<Value> {
+    Ok(sqlx::query_scalar(&format!("{SHIFT_JSON} WHERE NOT s.da_chot ORDER BY s.id LIMIT 1")).fetch_optional(pool).await?.unwrap_or(Value::Null))
 }
 
 #[derive(Deserialize, Default)]
@@ -452,73 +421,63 @@ pub async fn area_shift(pool: &PgPool, khu_id: i64) -> AppResult<Value> {
 pub struct ShiftQuery {
     pub from: Option<NaiveDate>,
     pub to: Option<NaiveDate>,
-    pub khu_id: Option<i64>,
 }
 
 /// Shifts by day (newest first, max 300).
 pub async fn shift_list(pool: &PgPool, q: ShiftQuery) -> AppResult<Value> {
     let from = q.from.unwrap_or_else(|| today() - chrono::Duration::days(6));
     let to = q.to.unwrap_or_else(today);
-    let rows: Vec<Value> = sqlx::query_scalar(&format!(
-        "{SHIFT_JSON} WHERE s.ngay BETWEEN $1 AND $2 AND ($3::bigint IS NULL OR s.khu_id = $3) ORDER BY s.ngay DESC, s.bat_dau DESC LIMIT 300"
-    ))
-    .bind(from)
-    .bind(to)
-    .bind(q.khu_id)
-    .fetch_all(pool)
-    .await?;
+    let rows: Vec<Value> = sqlx::query_scalar(&format!("{SHIFT_JSON} WHERE s.ngay BETWEEN $1 AND $2 ORDER BY s.ngay DESC, s.bat_dau DESC LIMIT 300"))
+        .bind(from)
+        .bind(to)
+        .fetch_all(pool)
+        .await?;
     Ok(Value::Array(rows))
 }
 
 async fn lock_shifts(conn: &mut PgConnection) -> AppResult<()> {
-    // serialise shift opening so two logins of the same area never open two shifts
+    // serialise opening so two clicks never open two shifts
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('wms.shift.open', 0))").execute(&mut *conn).await?;
     Ok(())
 }
 
-/// First login of the day: an employee assigned to an area joins that area's open shift, or opens the
-/// day's shift if there is none. Does nothing if they already had a shift today (the warehouse may have closed it).
-pub async fn auto_open_shift(pool: &PgPool, user: &CurrentUser) -> AppResult<()> {
-    let Some(emp) = user.employee_id else { return Ok(()) };
-    if !user.has("ca.cua_toi") {
-        return Ok(());
-    }
+/// Quản trị / Thủ kho opens the warehouse's working shift for today.
+pub async fn open_shift(pool: &PgPool, user: &CurrentUser) -> AppResult<Value> {
+    user.require("ca.chot_khac")?;
     let mut tx = pool.begin().await?;
     lock_shifts(&mut tx).await?;
-    let khu: Option<i64> = sqlx::query_scalar(
-        "SELECT e.khu_id FROM employees e JOIN locations l ON l.id = e.khu_id
-         WHERE e.id = $1 AND e.dang_hoat_dong AND l.loai = 'KHU_LAU' AND l.dang_hoat_dong",
-    )
-    .bind(emp)
-    .fetch_optional(&mut *tx)
-    .await?;
-    let Some(khu) = khu else { return Ok(()) };
-    let busy: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM shift_members m JOIN shifts s ON s.id = m.shift_id
-                        WHERE m.employee_id = $1 AND (NOT s.da_chot OR s.ngay = $2))",
-    )
-    .bind(emp)
-    .bind(today())
-    .fetch_one(&mut *tx)
-    .await?;
-    if busy {
-        return Ok(());
+    if let Some(s) = open_kho_shift(&mut tx).await? {
+        return Err(AppError::Conflict(if s.ngay == today() {
+            "Ca hôm nay đã được mở".into()
+        } else {
+            format!("Ca ngày {} chưa kết. Kết ca đó trước khi mở ca mới.", s.ngay.format("%d/%m/%Y"))
+        }));
     }
-    let shift_id = match open_shift_of_khu(&mut tx, khu).await? {
-        Some(s) => s.id,
-        None => {
-            sqlx::query_scalar("INSERT INTO shifts (employee_id, khu_id, ngay) VALUES ($1,$2,$3) RETURNING id")
-                .bind(emp)
-                .bind(khu)
-                .bind(today())
-                .fetch_one(&mut *tx)
-                .await?
-        }
-    };
-    sqlx::query("INSERT INTO shift_members (shift_id, employee_id) VALUES ($1,$2)").bind(shift_id).bind(emp).execute(&mut *tx).await?;
-    crate::audit::log(&mut tx, Some(user.id), "OPEN_SHIFT", "shift", Some(shift_id.to_string()), json!({"khu_id": khu, "auto": true})).await?;
+    let kho = kho_tong_id(&mut tx).await?;
+    let id: i64 = sqlx::query_scalar("INSERT INTO shifts (employee_id, khu_id, ngay, opened_by) VALUES ($1,$2,$3,$4) RETURNING id")
+        .bind(user.employee_id)
+        .bind(kho)
+        .bind(today())
+        .bind(user.id)
+        .fetch_one(&mut *tx)
+        .await?;
+    crate::audit::log(&mut tx, Some(user.id), "OPEN_SHIFT", "shift", Some(id.to_string()), json!({})).await?;
     tx.commit().await?;
-    Ok(())
+    current_shift(pool).await
+}
+
+/// Closes the working shift once the warehouse has taken the goods back and booked the shortages.
+pub async fn close_shift(pool: &PgPool, user: &CurrentUser, shift_id: i64) -> AppResult<Value> {
+    user.require("ca.chot_khac")?;
+    let mut tx = pool.begin().await?;
+    let s = shift_by_id(&mut tx, shift_id).await?.ok_or_else(|| AppError::NotFound("Ca".into()))?;
+    if s.da_chot {
+        return Err(AppError::Conflict("Ca này đã được kết".into()));
+    }
+    sqlx::query("UPDATE shifts SET da_chot = true, ket_thuc = now(), closed_by = $2 WHERE id = $1").bind(s.id).bind(user.id).execute(&mut *tx).await?;
+    crate::audit::log(&mut tx, Some(user.id), "CLOSE_SHIFT", "shift", Some(s.id.to_string()), json!({})).await?;
+    tx.commit().await?;
+    Ok(json!({"ok": true}))
 }
 
 #[derive(Deserialize)]
@@ -666,25 +625,25 @@ fn vouchers_json(posted: &[Posted]) -> Value {
 
 /// Shift close: count what is left in the area (uncounted lines = as recorded, negatives = 0),
 /// book the differences, return everything counted to the central warehouse and lock the shift.
-pub async fn close_shift(pool: &PgPool, user: &CurrentUser, shift_id: i64, counts: &[CountInput]) -> AppResult<Value> {
-    // the warehouse closes a shift once it has taken the goods back and booked the shortages
-    user.require("ca.chot_khac")?;
+/// End-of-day count of an area: count what is left (uncounted lines = as recorded, negatives = 0),
+/// book the differences (the area owes shortages) and take everything counted back into kho tổng.
+pub async fn return_area(pool: &PgPool, user: &CurrentUser, khu_id: i64, counts: &[CountInput]) -> AppResult<Value> {
+    user.require("kiemke")?;
     let mut tx = pool.begin().await?;
-    let out = close_shift_tx(&mut tx, user, shift_id, counts).await?;
+    let out = return_area_tx(&mut tx, user, khu_id, counts).await?;
     tx.commit().await?;
     Ok(out)
 }
 
-pub async fn close_shift_tx(tx: &mut PgConnection, user: &CurrentUser, shift_id: i64, counts: &[CountInput]) -> AppResult<Value> {
+pub async fn return_area_tx(tx: &mut PgConnection, user: &CurrentUser, khu_id: i64, counts: &[CountInput]) -> AppResult<Value> {
     let counted = parse_counts(counts)?;
-    let s = shift_by_id(&mut *tx, shift_id).await?.ok_or_else(|| AppError::NotFound("Ca".into()))?;
-    if s.da_chot {
-        return Err(AppError::Conflict("Ca này đã được chốt".into()));
+    let khu = load_loc(&mut *tx, khu_id, "khu").await?;
+    if khu.loai != "KHU_LAU" {
+        return Err(validation("Chỉ trả hàng về kho từ khu/lầu"));
     }
-    if !user.has("ca.chot_khac") && !is_member(&mut *tx, s.id, user.employee_id).await? {
-        return Err(AppError::Forbidden("Bạn chỉ được kết ca của chính mình".into()));
-    }
-    let bal = balances_at(&mut *tx, s.khu_id).await?;
+    let shift = open_kho_shift(&mut *tx).await?;
+    let (shift_id, ngay) = (shift.as_ref().map(|s| s.id), shift.as_ref().map(|s| s.ngay).unwrap_or_else(today));
+    let bal = balances_at(&mut *tx, khu.id).await?;
     let mut rows: Vec<Reconciled> = bal
         .iter()
         .filter(|(p, q)| !q.is_zero() || counted.contains_key(p))
@@ -695,7 +654,7 @@ pub async fn close_shift_tx(tx: &mut PgConnection, user: &CurrentUser, shift_id:
             rows.push(Reconciled { product_id: p, he_thong: Decimal::ZERO, thuc_te: q });
         }
     }
-    let mut posted = settle_counts(&mut *tx, user, s.khu_id, Some(s.employee_id), Some(s.id), s.ngay, &rows, "Kết ca").await?;
+    let mut posted = settle_counts(&mut *tx, user, khu.id, None, shift_id, ngay, &rows, "Cuối ngày").await?;
     let back: Vec<ItemInput> = rows
         .iter()
         .filter(|r| r.thuc_te > Decimal::ZERO)
@@ -705,20 +664,19 @@ pub async fn close_shift_tx(tx: &mut PgConnection, user: &CurrentUser, shift_id:
         let kho = kho_tong_id(&mut *tx).await?;
         let v = VoucherInput {
             loai_phieu: "TRA_VE_KHO_TONG".into(),
-            tu_vi_tri: Some(s.khu_id),
+            tu_vi_tri: Some(khu.id),
             den_vi_tri: Some(kho),
-            employee_id: Some(s.employee_id),
-            shift_id: Some(s.id),
-            ghi_chu: Some("Trả hàng tồn cuối ca".into()),
+            employee_id: user.employee_id,
+            shift_id,
+            ghi_chu: Some("Trả hàng tồn cuối ngày".into()),
             items: back,
             request_id: None,
             ngay: None,
         };
         posted.push(post_tx(&mut *tx, user, &v, true).await?);
     }
-    sqlx::query("UPDATE shifts SET da_chot = true, ket_thuc = now() WHERE id = $1").bind(s.id).execute(&mut *tx).await?;
-    crate::audit::log(&mut *tx, Some(user.id), "CLOSE_SHIFT", "shift", Some(s.id.to_string()), json!({"vouchers": vouchers_json(&posted)})).await?;
-    Ok(json!({"shift_id": s.id, "reconciled": rows.iter().map(Reconciled::json).collect::<Vec<_>>(), "vouchers": vouchers_json(&posted)}))
+    crate::audit::log(&mut *tx, Some(user.id), "RETURN_AREA", "location", Some(khu.id.to_string()), json!({"vouchers": vouchers_json(&posted)})).await?;
+    Ok(json!({"reconciled": rows.iter().map(Reconciled::json).collect::<Vec<_>>(), "vouchers": vouchers_json(&posted)}))
 }
 
 #[derive(Deserialize)]
@@ -739,9 +697,9 @@ pub async fn stock_count(pool: &PgPool, user: &CurrentUser, req: StockCount) -> 
     let counted = parse_counts(&req.items)?;
     let mut tx = pool.begin().await?;
     let loc = load_loc(&mut tx, req.location_id, "vị trí").await?;
-    let shift = if loc.loai == "KHU_LAU" { open_shift_of_khu(&mut tx, loc.id).await? } else { None };
+    let shift = open_kho_shift(&mut tx).await?;
     // shortages in an area are owed by the area; at the central warehouse by a person
-    let employee_id = req.employee_id.or(shift.map(|s| s.employee_id));
+    let employee_id = req.employee_id;
     if loc.loai != "KHU_LAU" && employee_id.is_none() {
         return Err(validation("Chọn nhân viên chịu trách nhiệm cho lần kiểm kê này"));
     }
@@ -765,8 +723,15 @@ pub async fn compensation_list(pool: &PgPool, da_dong: bool) -> AppResult<Value>
                   c.created_at AS thoi_gian_tao, e.ma_nv, e.ten AS ten_nv, k.ten AS khu_ten, p.ten_hang, p.don_vi_tinh,
                   v.so_phieu, l.ten AS location_ten,
                   -- who worked in that area that day, so the manager knows whom to collect from
-                  (SELECT string_agg(DISTINCT se.ten, ', ') FROM shifts s JOIN shift_members sm ON sm.shift_id = s.id
-                     JOIN employees se ON se.id = sm.employee_id WHERE s.khu_id = c.location_id AND s.ngay = c.ngay) AS nhan_vien_ca
+                  -- (area staff with vouchers there that day, plus members of the old per-area shifts)
+                  (SELECT string_agg(DISTINCT x.ten, ', ') FROM (
+                     SELECT se.ten FROM vouchers sv JOIN employees se ON se.id = sv.employee_id
+                     WHERE (sv.tu_vi_tri = c.location_id OR sv.den_vi_tri = c.location_id) AND sv.ngay = c.ngay
+                       AND EXISTS (SELECT 1 FROM users su JOIN user_roles sur ON sur.user_id = su.id JOIN roles sr ON sr.id = sur.role_id
+                                   WHERE su.employee_id = se.id AND sr.code = 'NHAN_VIEN')
+                     UNION
+                     SELECT se.ten FROM shifts s JOIN shift_members sm ON sm.shift_id = s.id JOIN employees se ON se.id = sm.employee_id
+                     WHERE s.khu_id = c.location_id AND s.ngay = c.ngay) x) AS nhan_vien_ca
            FROM compensations c
            LEFT JOIN employees e ON e.id = c.employee_id
            LEFT JOIN locations k ON k.id = c.location_id

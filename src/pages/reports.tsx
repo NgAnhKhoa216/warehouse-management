@@ -121,14 +121,14 @@ function Daily() {
 }
 
 const GROUPS = [
-  { value: "nv", label: "Theo nhân viên", key: (r: Row) => r.employee_id, name: (r: Row) => `${r.ten_nv} (${r.ma_nv})` },
   { value: "khu", label: "Theo khu", key: (r: Row) => r.location_id, name: (r: Row) => r.location_ten },
+  { value: "nv", label: "Theo nhân viên", key: (r: Row) => r.employee_id, name: (r: Row) => (r.ten_nv ? `${r.ten_nv} (${r.ma_nv})` : "Không gán nhân viên (khu chịu)") },
   { value: "ngay", label: "Theo ngày", key: (r: Row) => r.ngay, name: (r: Row) => day(r.ngay) },
 ];
 
 function Losses() {
   const [[from, to], setRange] = useState([today(6), today()]);
-  const [by, setBy] = useState("nv");
+  const [by, setBy] = useState("khu");
   const [open, setOpen] = useState<unknown>(null);
   const d = useLoad(() => rows("baocao.that_thoat", { from, to }), [from, to]);
   const g = GROUPS.find((x) => x.value === by)!;
@@ -161,7 +161,7 @@ function Losses() {
                 <table className="table table-sub">
                   <tbody>
                     {x.rows.map((r, i) => (
-                      <tr key={i}><td>{day(r.ngay)}</td><td>{by === "nv" ? r.location_ten : r.ten_nv}</td><td>{r.ten_hang}</td><td className="num">{fmt(r.so_luong)} {r.don_vi_tinh}</td></tr>
+                      <tr key={i}><td>{day(r.ngay)}</td><td>{by === "nv" ? r.location_ten : r.ten_nv ?? "—"}</td><td>{r.ten_hang}</td><td className="num">{fmt(r.so_luong)} {r.don_vi_tinh}</td></tr>
                     ))}
                   </tbody>
                 </table>

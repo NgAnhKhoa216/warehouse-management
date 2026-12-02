@@ -4,31 +4,33 @@ Phần mềm quản lý kho chạy offline trên Windows: **Tauri 2 + Rust** (ba
 
 > English summary: offline desktop WMS. Rust core (`crates/wms-core`) holds all business rules and permission checks, the Tauri shell (`src-tauri`) exposes a single `rpc` command, the React UI (`src`) is in Vietnamese. Data lives in a local PostgreSQL 16 service installed by the Windows installer. See "Build" and "Limitations" below.
 
-## Tính năng (v0.4 — theo bản demo "Kho chi nhánh" của khách hàng)
+## Tính năng (v0.5 — theo bản demo "Kho chi nhánh" của khách hàng)
 
-Mô hình: **một kho tổng** (có quầy bán tại sảnh) cấp hàng cho **nhiều khu/lầu bán hàng**. Một ca gắn với **một khu và một ngày**, có thể có **nhiều nhân viên**; quản lý **phân nhân viên cho khu** (xoay theo ngày/tuần); ca **tự mở khi nhân viên đăng nhập lần đầu trong ngày**; nhân viên nhận hàng từ kho tổng, bán, chuyển khu, trả về kho; cuối ngày **kho kiểm kê khu, nhập lại hàng, trừ phần thiếu và kết ca**. Mọi biến động kho là một **phiếu** ghi một lần, không sửa/xoá; sai sót được sửa bằng phiếu điều chỉnh.
+Mô hình: **một kho tổng** (có quầy bán tại sảnh) cấp hàng cho **nhiều khu/lầu bán hàng**. **Ca làm việc là ca của kho**: Quản trị hoặc Thủ kho bấm **Mở ca** đầu ngày và **Kết ca** sau khi đã kiểm kê và nhận lại hàng các khu; mọi phiếu ghi trong lúc ca mở thuộc ca đó và bị khoá khi kết ca. **Nhân viên khu không cần ca**: quản lý phân nhân viên cho khu (xoay theo ngày/tuần), nhân viên nhận hàng, bán, chuyển khu, trả về kho tại khu được phân. Mọi biến động kho là một **phiếu** ghi một lần, không sửa/xoá; sai sót được sửa bằng phiếu điều chỉnh.
 
-| Màn hình | Vai trò thấy | Nội dung |
+| Màn hình | Vai trò thấy (mặc định) | Nội dung |
 |---|---|---|
-| Ca của tôi | Nhân viên ca | Ca tự mở ở lần đăng nhập đầu tiên trong ngày (theo khu được phân); ô thao tác màu: Bán hàng, Nhận thêm, Chuyển khu, Trả về kho; tồn tại khu và tóm tắt trong ca |
-| Kiểm kê & kết ca | Thủ kho, Quản lý, Quản trị | Trong Kiểm kê, chọn khu đang có ca: đếm hàng ("Đủ" hoặc nhập số), dòng không đếm tính là đủ. Thiếu → phiếu **Thất thoát** + khoản **đền hàng** cho **khu** (khu chịu, danh sách ghi rõ nhân viên trong ca ngày đó); thừa → phiếu Điều chỉnh; tồn âm → phiếu Điều chỉnh bù về 0; toàn bộ hàng đếm được → **Trả về kho tổng**; ca bị khoá |
-| Kho tổng | Thủ kho, Quản lý, Quản trị | Nhập từ NCC, Xuất sang khu, Bán tại sảnh, Tồn kho tổng, **Khu đền hàng** (gộp theo khu, kèm nhân viên ca; vẫn có thể ghi đền cho một nhân viên; nhập số tiền, đánh dấu đã đóng) |
-| Theo khu / Luân chuyển | Thủ kho, Quản lý, Quản trị | **Phân nhân viên phụ trách khu** (xoay ca theo ngày/tuần, áp dụng từ ca tiếp theo), xem ca đang mở; ngày + giờ mở/kết ca và lịch sử ca 14 ngày; thao tác thay cho khu (bán, nhận, chuyển, trả), chuyển hàng giữa các khu |
+| Ca làm việc | Thủ kho, Quản lý, Quản trị | Mở ca / Kết ca của kho (ngày, giờ, người mở/kết); khi kết ca báo các khu còn hàng chưa nhận về; lịch sử ca 14 ngày |
+| Khu của tôi | Nhân viên ca | Khu được phân; ô thao tác màu: Bán hàng, Nhận thêm, Chuyển khu, Trả về kho; tồn tại khu và tóm tắt trong ngày |
+| Kho tổng | Thủ kho, Quản lý, Quản trị | Nhập từ NCC, Xuất sang khu, Bán tại sảnh, Tồn kho tổng, **Khu đền hàng** (gộp theo khu, kèm nhân viên khu hôm đó; vẫn có thể ghi đền cho một nhân viên; nhập số tiền, đánh dấu đã đóng) |
+| Theo khu / Luân chuyển | Thủ kho, Quản lý, Quản trị | **Phân nhân viên phụ trách khu** (có hiệu lực ngay); thao tác thay cho khu (bán, nhận, chuyển, trả), chuyển hàng giữa các khu |
 | Mượn – trả | Thủ kho, Quản lý, Quản trị | Mượn hàng / Trả hàng mượn / Cho mượn / Nhận trả với **chi nhánh khác**; tab **Công nợ hàng** cho biết từng chi nhánh còn nợ mình hay mình còn nợ họ bao nhiêu |
-| Kiểm kê | Thủ kho, Quản lý, Quản trị | **Kiểm kê cuối ngày theo khu**: khu đang có ca → kiểm kê & kết ca (ở trên); khu không có ca hoặc kho tổng: chỉ dòng đã đếm được ghi; thiếu tại khu → khu đền; tại kho tổng → chọn nhân viên chịu |
+| Kiểm kê | Thủ kho, Quản lý, Quản trị | **Kiểm kê cuối ngày theo khu**, hai cách: *Đếm & nhận hết hàng về kho* (dòng không đếm tính là đủ; thiếu → **Thất thoát** + khu đền; thừa → Điều chỉnh; tồn âm → Điều chỉnh bù về 0; hàng đếm được → **Trả về kho tổng**) hoặc *Chỉ kiểm kê* (chỉ dòng đã đếm được ghi, hàng để tại khu). Kho tổng: chọn nhân viên chịu phần thiếu |
 | Điều chỉnh | Quản lý, Quản trị | Giảm tồn / Tăng tồn / Ghi thất thoát, bắt buộc có lý do |
-| Báo cáo | Thủ kho, Quản lý, Quản trị | Tồn hiện tại (ma trận sản phẩm × vị trí), Nhập–xuất–bán theo ngày, Thất thoát (theo nhân viên/khu/ngày, chỉ Quản lý & Quản trị), Đối chiếu: Tồn đầu + Nhập − Xuất − Bán − Trả ± Luân chuyển ± Mượn/trả − Thất thoát ± Điều chỉnh = Tồn lý thuyết, so với số kiểm kê |
-| Lịch sử | Tất cả | Phiếu theo ngày và loại; nhân viên ca chỉ thấy phiếu của mình (đang trong ca: phiếu của ca) |
-| Danh mục | Quản lý (xem), Quản trị (sửa) | Sản phẩm, Kho & khu/lầu (cho phép tồn âm), Chi nhánh khác, Nhân viên + tài khoản đăng nhập + vai trò |
-| Hệ thống | Quản trị | Sao lưu thủ công/tự động, khôi phục, kiểm tra kết nối & toàn vẹn, nạp dữ liệu mẫu, nhật ký thao tác & đăng nhập |
+| Báo cáo | Thủ kho, Quản lý, Quản trị | Tồn hiện tại (ma trận sản phẩm × vị trí), Nhập–xuất–bán theo ngày, Thất thoát (theo khu/nhân viên/ngày), Đối chiếu: Tồn đầu + Nhập − Xuất − Bán − Trả ± Luân chuyển ± Mượn/trả − Thất thoát ± Điều chỉnh = Tồn lý thuyết, so với số kiểm kê |
+| Lịch sử | Tất cả | Phiếu theo ngày và loại; nhân viên khu chỉ thấy phiếu của mình |
+| Danh mục | Quản lý (xem), Quản trị (sửa, xoá) | Sản phẩm, Kho & khu/lầu (cho phép tồn âm), Chi nhánh khác, Nhân viên + tài khoản đăng nhập + vai trò. **Xoá** được khi chưa có phiếu/ca/đền hàng liên quan; đã có thì dùng Ngưng |
+| Hệ thống | Quản trị | Sao lưu thủ công/tự động, khôi phục, kiểm tra kết nối & toàn vẹn, nạp dữ liệu mẫu, nhật ký thao tác & đăng nhập, **Phân quyền** (tick quyền cho Quản lý, Thủ kho, Nhân viên ca) |
 
-Loại phiếu và số phiếu: Nhập kho tổng `PN`, Xuất sang khu `PX`, Luân chuyển `LC`, Bán ra `PB`, Trả về kho tổng `PR`, Thất thoát `PT`, Điều chỉnh `DC`, Mượn vào `MV`, Trả hàng mượn `TM`, Cho mượn `CM`, Nhận trả `NT` (dạng `PB-20261201-000001`). Bán và luân chuyển được phép vượt tồn (tồn khu âm, sẽ bù khi kết ca), các loại khác chặn vượt tồn trừ khi vị trí "cho phép tồn âm".
+Loại phiếu và số phiếu: Nhập kho tổng `PN`, Xuất sang khu `PX`, Luân chuyển `LC`, Bán ra `PB`, Trả về kho tổng `PR`, Thất thoát `PT`, Điều chỉnh `DC`, Mượn vào `MV`, Trả hàng mượn `TM`, Cho mượn `CM`, Nhận trả `NT` (dạng `PB-20261201-000001`). Bán và luân chuyển được phép vượt tồn (tồn khu âm, sẽ bù khi kiểm kê cuối ngày), các loại khác chặn vượt tồn trừ khi vị trí "cho phép tồn âm".
 
-Quy tắc kiểm tra trong Rust (không chỉ ở giao diện): nhân viên ca chỉ thao tác được khi đang có ca và chỉ trên khu của ca mình; mỗi nhân viên và mỗi khu chỉ có một ca mở; ca chỉ tự mở một lần mỗi ngày cho mỗi nhân viên (kho đã kết thì đăng nhập lại không mở ca mới); chỉ Quản lý/Thủ kho/Quản trị (quyền `ca.chot_khac`) phân khu và kết ca, nhân viên không tự kết ca được; chi nhánh khác chỉ dùng được trong phiếu mượn/trả; phiếu ghi trong một giao dịch PostgreSQL với khoá dòng tồn (`FOR UPDATE`) nên ghi đồng thời không bao giờ xuất quá tồn; `request_id` chống ghi trùng khi bấm hai lần.
+Quy tắc kiểm tra trong Rust (không chỉ ở giao diện): quyền của từng vai trò đọc từ cơ sở dữ liệu ở mỗi thao tác (đổi trong Phân quyền là có hiệu lực ngay); quyền Hệ thống và vai trò Quản trị chỉ Quản trị cấp được, người được quyền sửa danh mục không tạo/sửa được tài khoản Quản trị; nhân viên khu chỉ thao tác trên khu được phân; chỉ một ca kho mở tại một thời điểm, ca chưa kết phải kết trước khi mở ca mới; phiếu của ca đã kết bị khoá; chi nhánh khác chỉ dùng được trong phiếu mượn/trả; phiếu ghi trong một giao dịch PostgreSQL với khoá dòng tồn (`FOR UPDATE`) nên ghi đồng thời không bao giờ xuất quá tồn; `request_id` chống ghi trùng khi bấm hai lần.
 
 Giao diện dùng lại đúng bộ CSS của bản demo (menu tối, phiếu vàng "Phiếu đang lập", bàn phím số, ô sản phẩm tìm không dấu), co giãn từ màn hình điện thoại đến máy tính.
 
 **Khác với bản demo (cố ý):** không có nút "đăng nhập nhanh" bằng tài khoản mẫu và không có "Đặt lại dữ liệu mẫu" (không an toàn cho dữ liệu thật). Lần đầu chạy phải tạo tài khoản quản trị. Dữ liệu mẫu nạp từ **Hệ thống → Dữ liệu → Nạp dữ liệu mẫu** (chỉ khi chưa có sản phẩm/nhân viên): tạo các tài khoản `nv01`, `nv02`, `nv03`, `thukho`, `quanly` với mật khẩu tạm `kho12345`, **bắt buộc đổi ở lần đăng nhập đầu**.
+
+**Nâng cấp từ v0.4:** dữ liệu được giữ nguyên. Các ca theo khu cũ còn mở được đóng lại (hàng vẫn ở khu); từ đây Quản trị/Thủ kho mở ca kho bằng tay. Quản trị có thêm quyền "Xoá danh mục"; các vai trò khác giữ quyền như cũ cho tới khi bạn chỉnh trong Phân quyền.
 
 **Nâng cấp từ v0.3:** dữ liệu được giữ nguyên; mỗi nhân viên được phân sẵn vào khu của ca gần nhất của họ. Nhật ký thao tác không còn hiện cột Chi tiết (dữ liệu vẫn được lưu).
 
@@ -88,7 +90,7 @@ npm run typecheck && npm test                                                  #
 npm run test:e2e
 ```
 
-Các test backend (`crates/wms-core/tests/kho.rs`) gồm: ghi phiếu và kiểm tra vị trí/loại phiếu, nhân viên ca chỉ thao tác trên khu của mình, kết ca (thất thoát + khu đền hàng + điều chỉnh bù âm + trả về kho), ca tự mở khi đăng nhập lần đầu trong ngày và không mở lại sau khi kho kết, nhân viên cùng khu chung một ca, phân khu, mượn – trả với chi nhánh khác và công nợ hàng, kiểm kê thiếu/thừa, 12 phiếu xuất đồng thời không bao giờ vượt tồn, chống ghi trùng, tài khoản/vai trò/khoá đăng nhập, dữ liệu mẫu khớp demo, sao lưu → khôi phục; sau mỗi test đối chiếu toàn bộ phiếu với tồn. Test E2E (`e2e/smoke.mjs`) chạy giao diện thật: thiết lập, dữ liệu mẫu, báo cáo, nhân viên đăng nhập → ca tự mở → nhận/bán, thủ kho nhập/xuất + kiểm kê & kết ca thiếu hàng + đền hàng, quản trị phân nhân viên cho khu, kiểm kê & kết ca khu, nhật ký, mượn – trả, điều chỉnh/danh mục/sao lưu, giao diện điện thoại.
+Các test backend (`crates/wms-core/tests/kho.rs`) gồm: ghi phiếu và kiểm tra vị trí/loại phiếu, nhân viên khu chỉ thao tác trên khu được phân, Quản trị/Thủ kho mở – kết ca kho và khoá phiếu của ca, đếm & nhận hàng khu về kho (thất thoát + khu đền hàng + điều chỉnh bù âm + trả về kho), xoay nhân viên giữa các khu, mượn – trả với chi nhánh khác và công nợ hàng, kiểm kê thiếu/thừa, xoá danh mục chưa dùng (đã dùng thì từ chối), phân quyền cho Quản lý và chặn leo thang lên Quản trị, 12 phiếu xuất đồng thời không bao giờ vượt tồn, chống ghi trùng, tài khoản/vai trò/khoá đăng nhập, dữ liệu mẫu khớp demo, sao lưu → khôi phục; sau mỗi test đối chiếu toàn bộ phiếu với tồn. Test E2E (`e2e/smoke.mjs`) chạy giao diện thật: thiết lập, dữ liệu mẫu, báo cáo, nhân viên khu nhận/bán, thủ kho nhập/xuất + đếm & nhận hàng khu + kết ca/mở ca + đền hàng, quản trị xoá danh mục, phân quyền cho Quản lý (Quản lý đăng nhập thấy quyền mới), phân nhân viên cho khu, kiểm kê cuối ngày theo khu, mượn – trả, điều chỉnh/sao lưu/nhật ký, giao diện điện thoại.
 
 ## Build bộ cài Windows
 

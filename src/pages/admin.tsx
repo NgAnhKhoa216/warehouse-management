@@ -9,15 +9,15 @@ import { Empty, Field, Sheet, Tabs, toast, toastError, useApp, useLoad } from "@
 
 // ================= Danh mục =================
 type Kind = "sp" | "khu" | "cn" | "nv";
-const KINDS: Record<Kind, { data: "products" | "locations" | "branches" | "employees"; save: string; title: string; line: (r: Row) => [string, string] }> = {
-  sp: { data: "products", save: "danhmuc.save_product", title: "sản phẩm", line: (r) => [r.ten_hang, `${r.ma_hang} · ${r.don_vi_tinh}`] },
+const KINDS: Record<Kind, { data: "products" | "locations" | "branches" | "employees"; save: string; del: string; title: string; line: (r: Row) => [string, string] }> = {
+  sp: { data: "products", save: "danhmuc.save_product", del: "product", title: "sản phẩm", line: (r) => [r.ten_hang, `${r.ma_hang} · ${r.don_vi_tinh}`] },
   khu: {
-    data: "locations", save: "danhmuc.save_location", title: "khu/lầu",
+    data: "locations", save: "danhmuc.save_location", del: "location", title: "khu/lầu",
     line: (r) => [r.ten, `${r.loai === "KHO_TONG" ? "Kho tổng" : "Khu/lầu bán hàng"}${r.cho_phep_ton_am ? " · cho phép tồn âm" : ""}`],
   },
-  cn: { data: "branches", save: "danhmuc.save_location", title: "chi nhánh", line: (r) => [r.ten, "Chi nhánh khác (mượn – trả hàng)"] },
+  cn: { data: "branches", save: "danhmuc.save_location", del: "location", title: "chi nhánh", line: (r) => [r.ten, "Chi nhánh khác (mượn – trả hàng)"] },
   nv: {
-    data: "employees", save: "danhmuc.save_employee", title: "nhân viên",
+    data: "employees", save: "danhmuc.save_employee", del: "employee", title: "nhân viên",
     line: (r) => [r.ten, `${r.ma_nv}${r.username ? ` · ${r.username} · ${ROLES[r.role] ?? r.role ?? ""}` : " · chưa có tài khoản"}`],
   },
 };
@@ -30,19 +30,30 @@ export function DanhMucPage() {
     <div className="page page-flow">
       <header className="page-head">
         <h1>Danh mục</h1>
-        {!edit && <p>Chỉ quản trị viên được thêm và sửa.</p>}
+        {!edit && <p>Bạn chỉ được xem danh mục.</p>}
       </header>
       <Tabs tabs={[{ value: "sp", label: "Sản phẩm" }, { value: "khu", label: "Kho & khu/lầu" }, { value: "cn", label: "Chi nhánh khác" }, { value: "nv", label: "Nhân viên" }]} value={tab} onChange={setTab} />
-      <Catalog key={tab} kind={tab} edit={edit} />
+      <Catalog key={tab} kind={tab} edit={edit} remove={can("danhmuc.xoa")} />
     </div>
   );
 }
 
-function Catalog({ kind, edit }: { kind: Kind; edit: boolean }) {
+function Catalog({ kind, edit, remove }: { kind: Kind; edit: boolean; remove: boolean }) {
   const app = useApp();
   const k = KINDS[kind];
   const list = app[k.data] as Row[];
   const [form, setForm] = useState<Row | null>(null);
+  const [del, setDel] = useState<Row | null>(null);
+  const doDelete = async () => {
+    try {
+      await call("danhmuc.delete", { kind: k.del, id: del!.id });
+      await app.reloadRefs();
+      toast(`Đã xoá ${k.title}`);
+    } catch (e) {
+      toastError(e);
+    }
+    setDel(null);
+  };
   const save = async (v: Row) => {
     try {
       await call(k.save, v);
@@ -62,10 +73,11 @@ function Catalog({ kind, edit }: { kind: Kind; edit: boolean }) {
           return (
             <li key={r.id} className={r.dang_hoat_dong ? "" : "is-off"}>
               <div><b>{a}</b><small className="muted">{b}{!r.dang_hoat_dong && " · đã ngưng"}</small></div>
-              {edit && (
+              {(edit || remove) && (
                 <div className="cat-actions">
-                  <button className="btn btn-ghost" onClick={() => setForm({ ...r, password: "" })}>Sửa</button>
-                  {r.loai !== "KHO_TONG" && <button className="btn btn-ghost" onClick={() => save({ ...r, password: "", dang_hoat_dong: !r.dang_hoat_dong })}>{r.dang_hoat_dong ? "Ngưng" : "Kích hoạt"}</button>}
+                  {edit && <button className="btn btn-ghost" onClick={() => setForm({ ...r, password: "" })}>Sửa</button>}
+                  {edit && r.loai !== "KHO_TONG" && <button className="btn btn-ghost" onClick={() => save({ ...r, password: "", dang_hoat_dong: !r.dang_hoat_dong })}>{r.dang_hoat_dong ? "Ngưng" : "Kích hoạt"}</button>}
+                  {remove && r.loai !== "KHO_TONG" && <button className="btn btn-ghost neg" onClick={() => setDel(r)}>Xoá</button>}
                 </div>
               )}
             </li>
@@ -73,6 +85,15 @@ function Catalog({ kind, edit }: { kind: Kind; edit: boolean }) {
         })}
       </ul>
       {list.length === 0 && <Empty>Chưa có {k.title} nào.</Empty>}
+      <Sheet open={!!del} onClose={() => setDel(null)} title={`Xoá ${k.title}`} tone="mat">
+        {del && (
+          <div className="confirm-body">
+            <p>Xoá <b>{k.line(del)[0]}</b>{kind === "nv" && del.username ? ` và tài khoản ${del.username}` : ""}? Không hoàn tác được.</p>
+            <p className="muted">Chỉ xoá được khi chưa có phiếu, ca hay khoản đền hàng nào liên quan. Nếu đã có, hãy dùng Ngưng để giữ lịch sử.</p>
+            <button className="btn btn-primary btn-xl tone-mat" onClick={doDelete}>Xoá</button>
+          </div>
+        )}
+      </Sheet>
       <Sheet open={!!form} onClose={() => setForm(null)} title={`${form?.id ? "Sửa" : "Thêm"} ${k.title}`}>
         {form && (
           <form className="form" onSubmit={(e) => { e.preventDefault(); save(form); }}>
@@ -185,7 +206,8 @@ export function HeThongPage() {
   return (
     <div className="page page-flow">
       <header className="page-head"><h1>Hệ thống</h1><p>Sao lưu, khôi phục, kiểm tra dữ liệu và nhật ký.</p></header>
-      <Tabs tabs={[{ value: "backup", label: "Sao lưu" }, { value: "data", label: "Dữ liệu" }, { value: "audit", label: "Nhật ký" }]} value={tab} onChange={setTab} />
+      <Tabs tabs={[{ value: "backup", label: "Sao lưu" }, { value: "data", label: "Dữ liệu" }, { value: "audit", label: "Nhật ký" }, { value: "quyen", label: "Phân quyền" }]} value={tab} onChange={setTab} />
+      {tab === "quyen" && <Permissions />}
       {tab === "backup" && (
         <div className="grid-2">
           <section className="panel">
@@ -267,13 +289,14 @@ export function HeThongPage() {
 }
 
 const ACTION_VI: Record<string, string> = {
+  DELETE: "Xoá", PERMISSIONS: "Đổi phân quyền", RETURN_AREA: "Nhận hàng khu về kho",
   SETUP: "Thiết lập ban đầu", LOGOUT: "Đăng xuất", PASSWORD_CHANGE: "Đổi mật khẩu", SAVE: "Lưu", CREATE: "Thêm", UPDATE: "Cập nhật",
   OPEN_SHIFT: "Mở ca", CLOSE_SHIFT: "Kết ca", AREA_STAFF: "Phân nhân viên cho khu", SAMPLE_DATA: "Nạp dữ liệu mẫu",
   BACKUP: "Sao lưu", AUTO_BACKUP: "Sao lưu tự động", RESTORE_START: "Bắt đầu khôi phục", RESTORE: "Khôi phục",
 };
 const ENTITY_VI: Record<string, string> = {
   user: "Tài khoản", product: "Sản phẩm", location: "Kho/khu", employee: "Nhân viên", shift: "Ca", compensation: "Đền hàng",
-  setting: "Cài đặt", database: "Cơ sở dữ liệu", system: "Hệ thống",
+  setting: "Cài đặt", database: "Cơ sở dữ liệu", system: "Hệ thống", role: "Vai trò",
 };
 // numeric ids are useful ("Ca #3"); account UUIDs are noise
 const entity = (r: Row) => `${ENTITY_VI[r.entity_type] ?? r.entity_type}${r.entity_id && /^\d+$/.test(r.entity_id) ? ` #${r.entity_id}` : ""}`;
@@ -340,5 +363,58 @@ function Restore({ file, onClose }: { file: string; onClose: () => void }) {
         <button className="btn btn-primary btn-xl" disabled={!valid || confirm !== "RESTORE" || busy} onClick={restore}>{busy ? "Đang khôi phục…" : "Khôi phục"}</button>
       </div>
     </Sheet>
+  );
+}
+
+// ================= Phân quyền =================
+const MODULES: Record<string, string> = { ca: "Ca", phieu: "Phiếu", kho: "Kho", baocao: "Báo cáo", lichsu: "Lịch sử", danhmuc: "Danh mục", he_thong: "Hệ thống" };
+
+/** Admin ticks what Quản lý, Thủ kho and Nhân viên ca may do; it applies on their next action. */
+function Permissions() {
+  const d = useLoad(() => call<Row>("quyen.list"), []);
+  const [role, setRole] = useState("QUAN_LY");
+  const [pick, setPick] = useState<Set<string> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const roles = ((d.data?.roles ?? []) as Row[]).filter((r) => r.code !== "ADMIN");
+  const current = new Set<string>((roles.find((r) => r.code === role)?.permissions ?? []) as string[]);
+  const on = pick ?? current;
+  const perms = (d.data?.permissions ?? []) as Row[];
+  const groups = [...new Set(perms.map((p) => p.module as string))];
+  const changed = pick !== null && (pick.size !== current.size || [...pick].some((c) => !current.has(c)));
+  const save = async () => {
+    setBusy(true);
+    try {
+      await call("quyen.save", { role, permissions: [...on] });
+      toast(`Đã lưu quyền cho ${ROLES[role] ?? role}`);
+      setPick(null);
+      d.reload();
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (d.loading && !d.data) return <Empty>Đang tải…</Empty>;
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h2>Phân quyền theo vai trò</h2>
+        <p className="muted">Quản trị luôn có toàn quyền. Thay đổi có hiệu lực ngay ở thao tác tiếp theo của người dùng.</p>
+      </div>
+      <Tabs tabs={roles.map((r) => ({ value: r.code as string, label: r.name as string }))} value={role} onChange={(v) => { setRole(v); setPick(null); }} />
+      {groups.map((g) => (
+        <fieldset key={g} className="perm-group">
+          <legend>{MODULES[g] ?? g}</legend>
+          {perms.filter((p) => p.module === g).map((p) => (
+            <label key={p.code} className="check">
+              <input type="checkbox" checked={on.has(p.code)} disabled={p.code === "he_thong"}
+                onChange={(e) => { const n = new Set(on); if (e.target.checked) n.add(p.code); else n.delete(p.code); setPick(n); }} />
+              <span>{p.description}{p.code === "he_thong" && <small className="muted"> · chỉ Quản trị</small>}</span>
+            </label>
+          ))}
+        </fieldset>
+      ))}
+      <button className="btn btn-primary" disabled={!changed || busy} onClick={save}>Lưu quyền cho {ROLES[role] ?? role}</button>
+    </section>
   );
 }
