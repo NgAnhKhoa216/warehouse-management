@@ -146,6 +146,10 @@ pub async fn load(pool: &PgPool, user: &CurrentUser) -> AppResult<()> {
     kho::post_tx(&mut tx, user, &voucher("XUAT_KHO_TONG_SANG_KHU", Some(kho), Some(khu[1]), Some(s2), Some("Nhận hàng đầu ca"), items(&[(p(2), 24), (p(4), 36), (p(9), 20)])), true).await?;
     kho::post_tx(&mut tx, user, &voucher("BAN_RA", Some(khu[1]), None, Some(s2), None, items(&[(p(4), 14), (p(9), 6)])), true).await?;
 
+    // area assignments: An works Khu A, Bình and Cường Khu B (shifts open by themselves on login)
+    for (e, k) in [(emp[0], khu[0]), (emp[1], khu[1]), (emp[2], khu[1])] {
+        sqlx::query("UPDATE employees SET khu_id = $2 WHERE id = $1").bind(e).bind(k).execute(&mut *tx).await?;
+    }
     crate::audit::log(&mut tx, Some(user.id), "SAMPLE_DATA", "system", None, json!({})).await?;
     tx.commit().await?;
     Ok(())

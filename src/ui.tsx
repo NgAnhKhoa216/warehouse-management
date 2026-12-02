@@ -36,7 +36,7 @@ export function Toasts() {
   const items = useToasts((s) => s.items);
   return (
     <div className="toasts" role="status" aria-live="polite">
-      {items.map((t) => (
+      {items.slice(-3).map((t) => (
         <div key={t.id} className={`toast toast-${t.kind}`}>{t.text}</div>
       ))}
     </div>

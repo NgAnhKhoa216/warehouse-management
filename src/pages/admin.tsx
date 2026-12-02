@@ -266,6 +266,18 @@ export function HeThongPage() {
   );
 }
 
+const ACTION_VI: Record<string, string> = {
+  SETUP: "Thiết lập ban đầu", LOGOUT: "Đăng xuất", PASSWORD_CHANGE: "Đổi mật khẩu", SAVE: "Lưu", CREATE: "Thêm", UPDATE: "Cập nhật",
+  OPEN_SHIFT: "Mở ca", CLOSE_SHIFT: "Kết ca", AREA_STAFF: "Phân nhân viên cho khu", SAMPLE_DATA: "Nạp dữ liệu mẫu",
+  BACKUP: "Sao lưu", AUTO_BACKUP: "Sao lưu tự động", RESTORE_START: "Bắt đầu khôi phục", RESTORE: "Khôi phục",
+};
+const ENTITY_VI: Record<string, string> = {
+  user: "Tài khoản", product: "Sản phẩm", location: "Kho/khu", employee: "Nhân viên", shift: "Ca", compensation: "Đền hàng",
+  setting: "Cài đặt", database: "Cơ sở dữ liệu", system: "Hệ thống",
+};
+// numeric ids are useful ("Ca #3"); account UUIDs are noise
+const entity = (r: Row) => `${ENTITY_VI[r.entity_type] ?? r.entity_type}${r.entity_id && /^\d+$/.test(r.entity_id) ? ` #${r.entity_id}` : ""}`;
+
 function AuditLog() {
   const [which, setWhich] = useState("audit.list");
   const d = useLoad(() => call<Row>(which, { page: 1, page_size: 200 }), [which]);
@@ -278,12 +290,12 @@ function AuditLog() {
           <table className="table">
             <thead>
               {which === "audit.list"
-                ? <tr><th>Thời gian</th><th>Người dùng</th><th>Thao tác</th><th>Đối tượng</th><th>Chi tiết</th></tr>
+                ? <tr><th>Thời gian</th><th>Người dùng</th><th>Thao tác</th><th>Đối tượng</th></tr>
                 : <tr><th>Thời gian</th><th>Tên đăng nhập</th><th>Kết quả</th><th>Lý do</th></tr>}
             </thead>
             <tbody>
               {items.map((r) => which === "audit.list" ? (
-                <tr key={r.id}><td>{dateTime(r.occurred_at)}</td><td>{r.username ?? "hệ thống"}</td><td>{r.action}</td><td>{r.entity_type} {r.entity_id ?? ""}</td><td className="mono">{JSON.stringify(r.details)}</td></tr>
+                <tr key={r.id}><td>{dateTime(r.occurred_at)}</td><td>{r.username ?? "hệ thống"}</td><td>{ACTION_VI[r.action] ?? r.action}</td><td>{entity(r)}</td></tr>
               ) : (
                 <tr key={r.id}><td>{dateTime(r.occurred_at)}</td><td>{r.username}</td><td className={r.success ? "pos" : "neg"}>{r.success ? "Thành công" : "Thất bại"}</td><td>{r.reason ?? ""}</td></tr>
               ))}

@@ -145,12 +145,15 @@ async fn shift_staff_are_limited_to_their_own_area(pool: PgPool) {
     assert!(rpc(&ctx, "ca.current", json!({})).await.is_null());
     assert!(matches!(rpc_err(&ctx, "kho.post", sale(s.khu_a)).await, AppError::Conflict(_)));
 
-    // open the shift and receive goods in one step
-    let r = rpc(&ctx, "ca.open", json!({"khu_id": s.khu_a, "items": [{"product_id": s.nuoc, "so_luong": 20}]})).await;
-    assert!(r["voucher"]["so_phieu"].as_str().unwrap().starts_with("PX-"));
+    // once assigned to an area, the first login of the day opens the shift
+    login(&ctx, "admin", "Admin1234").await;
+    rpc(&ctx, "khu.nhan_vien", json!({"khu_id": s.khu_a, "employee_ids": [s.nv1]})).await;
+    login(&ctx, "nvan", "Moi12345").await;
     let cur = rpc(&ctx, "ca.current", json!({})).await;
     assert_eq!(cur["khu"]["id"].as_i64(), Some(s.khu_a));
-    assert!(matches!(rpc_err(&ctx, "ca.open", json!({"khu_id": s.khu_b})).await, AppError::Conflict(_)));
+    assert_eq!(cur["ngay"].as_str(), Some(wms_core::kho::today().to_string().as_str()));
+    let r = rpc(&ctx, "kho.post", json!({"loai_phieu": "XUAT_KHO_TONG_SANG_KHU", "tu_vi_tri": s.kho, "den_vi_tri": s.khu_a, "items": [{"product_id": s.nuoc, "so_luong": 20}]})).await;
+    assert!(r["so_phieu"].as_str().unwrap().starts_with("PX-"));
 
     rpc(&ctx, "kho.post", sale(s.khu_a)).await;
     // other areas, other types and admin screens are refused
@@ -164,6 +167,8 @@ async fn shift_staff_are_limited_to_their_own_area(pool: PgPool) {
         ("denhang.list", json!({})),
         ("kiemke.ghi", json!({"location_id": s.khu_a, "items": [{"product_id": s.nuoc, "so_luong_thuc_te": 1}]})),
         ("backup.create", json!({})),
+        ("ca.close", json!({"shift_id": cur["id"]})),
+        ("khu.nhan_vien", json!({"khu_id": s.khu_b, "employee_ids": [s.nv1]})),
     ] {
         assert!(matches!(rpc_err(&ctx, m, p.clone()).await, AppError::Forbidden(_)), "{m} {p}");
     }
@@ -172,10 +177,9 @@ async fn shift_staff_are_limited_to_their_own_area(pool: PgPool) {
     let who: Vec<i64> = sqlx::query_scalar("SELECT DISTINCT employee_id FROM vouchers WHERE loai_phieu = 'BAN_RA'").fetch_all(&pool).await.unwrap();
     assert_eq!(who, vec![s.nv1]);
 
-    // a second employee cannot take the same area
+    // an employee without an area gets no shift
     login(&ctx, "binh", "Moi12345").await;
-    let e = rpc_err(&ctx, "ca.open", json!({"khu_id": s.khu_a})).await;
-    assert!(e.to_string().contains("đang có ca của An"), "{e}");
+    assert!(rpc(&ctx, "ca.current", json!({})).await.is_null());
     // history only shows their own vouchers
     assert_eq!(rpc(&ctx, "lichsu.list", json!({})).await.as_array().unwrap().len(), 0);
     login(&ctx, "nvan", "Moi12345").await;
@@ -186,14 +190,16 @@ async fn shift_staff_are_limited_to_their_own_area(pool: PgPool) {
 async fn closing_a_shift_books_losses_and_returns_everything(pool: PgPool) {
     let ctx = ctx_for(&pool).await;
     let s = shop(&ctx).await;
+    rpc(&ctx, "khu.nhan_vien", json!({"khu_id": s.khu_a, "employee_ids": [s.nv1]})).await;
     login(&ctx, "nvan", "Moi12345").await;
-    rpc(&ctx, "ca.open", json!({"khu_id": s.khu_a, "items": [{"product_id": s.nuoc, "so_luong": 20}, {"product_id": s.banh, "so_luong": 5}]})).await;
+    rpc(&ctx, "kho.post", json!({"loai_phieu": "XUAT_KHO_TONG_SANG_KHU", "tu_vi_tri": s.kho, "den_vi_tri": s.khu_a, "items": [{"product_id": s.nuoc, "so_luong": 20}, {"product_id": s.banh, "so_luong": 5}]})).await;
     let shift_id = rpc(&ctx, "ca.current", json!({})).await["id"].as_i64().unwrap();
     // sold 8 water, but 7 bánh (2 more than received → -2)
     rpc(&ctx, "kho.post", json!({"loai_phieu": "BAN_RA", "tu_vi_tri": s.khu_a, "items": [{"product_id": s.nuoc, "so_luong": 8}, {"product_id": s.banh, "so_luong": 7}]})).await;
     assert_eq!(bal(&pool, s.banh, s.khu_a).await, -2.0);
 
-    // counted 10 water (2 missing); bánh not counted → treated as 0, the -2 is compensated
+    // the warehouse takes the goods back: counted 10 water (2 missing); bánh not counted → treated as 0, the -2 is compensated
+    login(&ctx, "admin", "Admin1234").await;
     let r = rpc(&ctx, "ca.close", json!({"shift_id": shift_id, "counts": [{"product_id": s.nuoc, "so_luong_thuc_te": 10}]})).await;
     let types: Vec<&str> = r["vouchers"].as_array().unwrap().iter().map(|v| v["loai_phieu"].as_str().unwrap()).collect();
     assert_eq!(types, vec!["THAT_THOAT", "DIEU_CHINH", "TRA_VE_KHO_TONG"], "{r}");
@@ -206,9 +212,10 @@ async fn closing_a_shift_books_losses_and_returns_everything(pool: PgPool) {
     assert_eq!(bal(&pool, s.nuoc, s.kho).await, 90.0);
     assert_eq!(bal(&pool, s.banh, s.kho).await, 95.0);
 
-    // shift is locked
-    assert!(rpc(&ctx, "ca.current", json!({})).await.is_null());
+    // shift is locked, and logging in again the same day does not open a new one
     assert!(matches!(rpc_err(&ctx, "ca.close", json!({"shift_id": shift_id})).await, AppError::Conflict(_)));
+    login(&ctx, "nvan", "Moi12345").await;
+    assert!(rpc(&ctx, "ca.current", json!({})).await.is_null());
     login(&ctx, "admin", "Admin1234").await;
     let e = rpc_err(&ctx, "kho.post", json!({"loai_phieu": "BAN_RA", "tu_vi_tri": s.khu_a, "shift_id": shift_id, "items": [{"product_id": s.nuoc, "so_luong": 1}]})).await;
     assert!(e.to_string().contains("Ca đã chốt"), "{e}");
@@ -402,42 +409,37 @@ async fn backup_and_restore_roundtrip(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "wms_core::db::MIGRATOR")]
-async fn managers_pick_the_employees_of_a_shift(pool: PgPool) {
+async fn area_staff_share_the_day_shift(pool: PgPool) {
     let ctx = ctx_for(&pool).await;
     let s = shop(&ctx).await;
-    // admin (manager) opens Khu A for An and Bình together
-    let r = rpc(&ctx, "ca.open", json!({"khu_id": s.khu_a, "employee_ids": [s.nv1, s.nv2], "items": [{"product_id": s.nuoc, "so_luong": 10}]})).await;
-    let shift_id = r["shift_id"].as_i64().unwrap();
-    let sh = rpc(&ctx, "ca.khu", json!({"khu_id": s.khu_a})).await;
-    assert_eq!(sh["members"].as_array().unwrap().len(), 2);
-    assert!(sh["ngay"].is_string() && sh["thoi_gian_bat_dau"].is_string());
-    // both members work in it and their sales are booked to themselves
+    // the manager assigns An and Bình to Khu A; each joins the day's shift on first login
+    rpc(&ctx, "khu.nhan_vien", json!({"khu_id": s.khu_a, "employee_ids": [s.nv1, s.nv2]})).await;
+    assert!(rpc(&ctx, "ca.khu", json!({"khu_id": s.khu_a})).await.is_null());
+    login(&ctx, "nvan", "Moi12345").await;
+    let shift_id = rpc(&ctx, "ca.current", json!({})).await["id"].as_i64().unwrap();
+    rpc(&ctx, "kho.post", json!({"loai_phieu": "XUAT_KHO_TONG_SANG_KHU", "tu_vi_tri": s.kho, "den_vi_tri": s.khu_a, "items": [{"product_id": s.nuoc, "so_luong": 10}]})).await;
     for (u, e) in [("nvan", s.nv1), ("binh", s.nv2)] {
         login(&ctx, u, "Moi12345").await;
         assert_eq!(rpc(&ctx, "ca.current", json!({})).await["id"].as_i64(), Some(shift_id));
         rpc(&ctx, "kho.post", json!({"loai_phieu": "BAN_RA", "tu_vi_tri": s.khu_a, "items": [{"product_id": s.nuoc, "so_luong": 1}]})).await;
         let last: Option<i64> = sqlx::query_scalar("SELECT employee_id FROM vouchers ORDER BY id DESC LIMIT 1").fetch_one(&pool).await.unwrap();
         assert_eq!(last, Some(e));
-        // nobody can be in two shifts
-        let err = rpc_err(&ctx, "ca.open", json!({"khu_id": s.khu_b})).await;
-        assert!(err.to_string().contains("Bạn đang có ca chưa kết"), "{err}");
-        // staff cannot pick employees
-        assert!(matches!(rpc_err(&ctx, "ca.open", json!({"khu_id": s.khu_b, "employee_ids": [e]})).await, AppError::Forbidden(_)));
     }
     login(&ctx, "admin", "Admin1234").await;
-    let err = rpc_err(&ctx, "ca.open", json!({"khu_id": s.khu_b, "employee_ids": [s.nv2]})).await;
-    assert!(err.to_string().contains("Bình đang có ca chưa kết tại Khu A"), "{err}");
-    // rotate: Bình leaves, so she can take Khu B
-    rpc(&ctx, "ca.thanh_vien", json!({"shift_id": shift_id, "employee_ids": [s.nv1]})).await;
-    rpc(&ctx, "ca.open", json!({"khu_id": s.khu_b, "employee_ids": [s.nv2]})).await;
-    assert!(matches!(rpc_err(&ctx, "ca.thanh_vien", json!({"shift_id": shift_id, "employee_ids": []})).await, AppError::Validation(_)));
+    let sh = rpc(&ctx, "ca.khu", json!({"khu_id": s.khu_a})).await;
+    assert_eq!(sh["members"].as_array().unwrap().len(), 2);
+    assert!(sh["ngay"].is_string() && sh["thoi_gian_bat_dau"].is_string());
+    // rotation: Bình moves to Khu B; it applies from her next shift
+    rpc(&ctx, "khu.nhan_vien", json!({"khu_id": s.khu_b, "employee_ids": [s.nv2]})).await;
+    let assigned: Vec<Option<i64>> = sqlx::query_scalar("SELECT khu_id FROM employees ORDER BY id").fetch_all(&pool).await.unwrap();
+    assert_eq!(assigned, vec![Some(s.khu_a), Some(s.khu_b)]);
 
     // end-of-day count of the area without naming anyone: the area owes the shortage
     rpc(&ctx, "kiemke.ghi", json!({"location_id": s.khu_a, "items": [{"product_id": s.nuoc, "so_luong_thuc_te": 7}]})).await;
     let owed = rpc(&ctx, "denhang.list", json!({})).await;
     assert_eq!(owed[0]["location_id"].as_i64(), Some(s.khu_a));
     assert_eq!(owed[0]["so_luong"], 1.0);
-    // a manager closes An's shift for him
+    // the warehouse closes the shift
     rpc(&ctx, "ca.close", json!({"shift_id": shift_id})).await;
     let list = rpc(&ctx, "ca.list", json!({})).await;
     let closed = list.as_array().unwrap().iter().find(|x| x["id"].as_i64() == Some(shift_id)).unwrap();

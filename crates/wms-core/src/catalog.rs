@@ -155,7 +155,7 @@ pub async fn save_location(pool: &PgPool, user: &CurrentUser, l: LocationInput) 
 pub async fn employees(pool: &PgPool) -> AppResult<Value> {
     Ok(sqlx::query_scalar(
         "SELECT COALESCE(json_agg(t ORDER BY t.dang_hoat_dong DESC, t.ma_nv), '[]') FROM (
-           SELECT e.id, e.ma_nv, e.ten, e.dang_hoat_dong, u.username, r.code AS role
+           SELECT e.id, e.ma_nv, e.ten, e.dang_hoat_dong, e.khu_id, u.username, r.code AS role
            FROM employees e
            LEFT JOIN users u ON u.employee_id = e.id
            LEFT JOIN LATERAL (SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id

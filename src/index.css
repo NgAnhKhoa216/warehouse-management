@@ -1,5 +1,5 @@
 /* Styles taken from the customer's demo (QuanLyKho.html), plus a few additions at the end. */
-:root{--bg: #EEF1F5;--surface: #FFFFFF;--ink: #1B2433;--ink-2: #5A6577;--line: #D8DEE7;--slip: #FFC93C;--slip-ink: #3A2A00;--ban: #14865A;--nhap: #1F5FD6;--chuyen: #7445C9;--tra: #D9641E;--mat: #C8323A;--chinh: #4B5A70;--tone: var(--ink);--r-sm: 8px;--r-md: 14px;--r-lg: 22px;--tap: 52px;font-family:Be Vietnam Pro,Segoe UI,system-ui,-apple-system,Roboto,sans-serif;font-size:16px;line-height:1.45;color:var(--ink);background:var(--bg);-webkit-text-size-adjust:100%}
+:root{--bg: #EEF1F5;--surface: #FFFFFF;--ink: #1B2433;--ink-2: #5A6577;--line: #D8DEE7;--slip: #FFC93C;--slip-ink: #3A2A00;--ban: #14865A;--nhap: #1F5FD6;--chuyen: #7445C9;--tra: #D9641E;--mat: #C8323A;--chinh: #4B5A70;--tone: var(--ink);--r-sm: 6px;--r-md: 10px;--r-lg: 14px;--tap: 44px;font-family:Be Vietnam Pro,Segoe UI,system-ui,-apple-system,Roboto,sans-serif;font-size:15px;line-height:1.45;color:var(--ink);background:var(--bg);-webkit-text-size-adjust:100%}
 *{box-sizing:border-box}
 body{margin:0}
 h1,h2,h3{margin:0;line-height:1.2}
@@ -244,3 +244,37 @@ html,body,#root{min-height:100%}
 .mono{font-family:ui-monospace,Consolas,monospace;font-size:.85rem;word-break:break-all}
 .login-foot{color:var(--ink-2);font-size:.8rem;text-align:center}
 .nav-user .btn + .btn{margin-top:4px}
+
+/* v0.4: tighter, crisper layout */
+h1{font-size:1.35rem}
+.page-head p,.lead{font-size:.93rem}
+.page-flow{gap:12px}
+.panel{padding:14px 16px;gap:10px;box-shadow:0 1px 2px #1b24330d}
+.panel-head h2{font-size:1rem}
+.btn{min-height:40px;padding:0 14px}
+.btn-xl{min-height:50px;font-size:1rem}
+.chip{min-height:40px;padding:4px 14px;border-radius:var(--r-sm);border-width:1px}
+.chips{gap:6px}
+.tab{min-height:42px;padding:0 14px}
+.action{min-height:88px;padding:12px 14px;border-radius:var(--r-md)}
+.action-label{font-size:1.1rem}
+.action-desc{font-size:.82rem}
+.shift-banner{padding:14px 18px;border-radius:var(--r-md)}
+.shift-banner h1{font-size:1.35rem}
+.stock-list li{padding:8px 2px}
+.table th,.table td{padding:8px 12px}
+.count-row{padding:8px 12px}
+.count-val{min-height:42px}
+.close-summary b{font-size:1.2rem}
+.ptile{min-height:88px;border-width:1px}
+.voucher{padding:10px 12px;border-left-width:4px}
+.empty{padding:20px 12px}
+.mode-head{border-bottom-width:3px;padding-bottom:10px}
+.toast{padding:10px 14px;font-size:.92rem}
+@media(min-width:700px){.action{min-height:96px}}
+@media(min-width:900px){.shell{grid-template-columns:208px 1fr}
+.nav{padding:16px 10px;gap:2px}
+.nav-item{min-height:40px;font-size:.9rem;gap:10px}
+.page{padding:20px 24px}
+.toasts{top:16px;right:16px;bottom:auto;left:auto;align-items:flex-end}
+}

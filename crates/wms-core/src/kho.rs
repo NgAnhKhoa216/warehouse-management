@@ -288,7 +288,7 @@ pub async fn post_tx(conn: &mut PgConnection, user: &CurrentUser, v: &VoucherInp
         user.require(&format!("phieu.{}", t.code)).map_err(|_| AppError::Forbidden("Bạn không có quyền tạo loại phiếu này".into()))?;
         if !user.has("phieu.ngoai_ca") {
             let emp = user.employee_id.ok_or_else(|| AppError::Forbidden("Tài khoản chưa gắn với nhân viên".into()))?;
-            let s = open_shift_of_employee(conn, emp).await?.ok_or_else(|| AppError::Conflict("Bạn cần mở ca trước khi thao tác".into()))?;
+            let s = open_shift_of_employee(conn, emp).await?.ok_or_else(|| AppError::Conflict("Bạn chưa có ca đang mở (chưa được phân khu, hoặc kho đã kết ca hôm nay)".into()))?;
             let own = match t.code {
                 "XUAT_KHO_TONG_SANG_KHU" => v.den_vi_tri == Some(s.khu_id),
                 "LUAN_CHUYEN" | "BAN_RA" | "TRA_VE_KHO_TONG" => v.tu_vi_tri == Some(s.khu_id),
@@ -438,6 +438,7 @@ async fn shift_json(pool: &PgPool, filter: &str, id: i64) -> AppResult<Value> {
 /// The open shift the current user works in.
 pub async fn current_shift(pool: &PgPool, user: &CurrentUser) -> AppResult<Value> {
     let Some(emp) = user.employee_id else { return Ok(Value::Null) };
+    auto_open_shift(pool, user).await?;
     shift_json(pool, "s.id = (SELECT m.shift_id FROM shift_members m JOIN shifts x ON x.id = m.shift_id WHERE m.employee_id = $1 AND NOT x.da_chot LIMIT 1)", emp).await
 }
 
@@ -469,132 +470,76 @@ pub async fn shift_list(pool: &PgPool, q: ShiftQuery) -> AppResult<Value> {
     Ok(Value::Array(rows))
 }
 
-#[derive(Deserialize)]
-pub struct OpenShift {
-    pub khu_id: i64,
-    /// Employees of the shift, chosen by a manager (Theo khu). Empty: the user opens their own shift.
-    #[serde(default)]
-    pub employee_ids: Vec<i64>,
-    #[serde(default)]
-    pub items: Vec<ItemInput>,
-    #[serde(default)]
-    pub request_id: Option<Uuid>,
-}
-
-/// Checks that each employee is active and not working in another open shift (call under the shift lock).
-async fn check_free(conn: &mut PgConnection, employees: &[i64], except_shift: Option<i64>, me: Option<i64>) -> AppResult<()> {
-    if employees.is_empty() {
-        return Err(validation("Chọn ít nhất một nhân viên cho ca"));
-    }
-    for &e in employees {
-        let r: Option<(String, bool)> = sqlx::query_as("SELECT ten, dang_hoat_dong FROM employees WHERE id = $1").bind(e).fetch_optional(&mut *conn).await?;
-        let (ten, active) = r.ok_or_else(|| validation(format!("Không tìm thấy nhân viên #{e}")))?;
-        if !active {
-            return Err(validation(format!("{ten} đã ngưng làm việc")));
-        }
-        if let Some(other) = open_shift_of_employee(conn, e).await? {
-            if Some(other.id) != except_shift {
-                let khu: String = sqlx::query_scalar("SELECT ten FROM locations WHERE id = $1").bind(other.khu_id).fetch_one(&mut *conn).await?;
-                return Err(AppError::Conflict(if Some(e) == me {
-                    "Bạn đang có ca chưa kết".into()
-                } else {
-                    format!("{ten} đang có ca chưa kết tại {khu}")
-                }));
-            }
-        }
-    }
-    Ok(())
-}
-
 async fn lock_shifts(conn: &mut PgConnection) -> AppResult<()> {
-    // serialise shift changes so the "one open shift" checks are race-free and give friendly messages
+    // serialise shift opening so two logins of the same area never open two shifts
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('wms.shift.open', 0))").execute(&mut *conn).await?;
     Ok(())
 }
 
-pub async fn open_shift(pool: &PgPool, user: &CurrentUser, req: OpenShift) -> AppResult<Value> {
-    let mut members: Vec<i64> = Vec::new();
-    if req.employee_ids.is_empty() {
-        user.require("ca.cua_toi")?;
-        members.push(user.employee_id.ok_or_else(|| validation("Tài khoản chưa gắn với nhân viên"))?);
-    } else {
-        user.require("ca.chot_khac")?;
-        for e in &req.employee_ids {
-            if !members.contains(e) {
-                members.push(*e);
-            }
-        }
+/// First login of the day: an employee assigned to an area joins that area's open shift, or opens the
+/// day's shift if there is none. Does nothing if they already had a shift today (the warehouse may have closed it).
+pub async fn auto_open_shift(pool: &PgPool, user: &CurrentUser) -> AppResult<()> {
+    let Some(emp) = user.employee_id else { return Ok(()) };
+    if !user.has("ca.cua_toi") {
+        return Ok(());
     }
     let mut tx = pool.begin().await?;
     lock_shifts(&mut tx).await?;
-    check_free(&mut tx, &members, None, user.employee_id).await?;
-    let khu = load_loc(&mut tx, req.khu_id, "khu").await?;
-    if khu.loai != "KHU_LAU" || !khu.dang_hoat_dong {
-        return Err(validation("Vui lòng chọn khu/lầu hợp lệ"));
+    let khu: Option<i64> = sqlx::query_scalar(
+        "SELECT e.khu_id FROM employees e JOIN locations l ON l.id = e.khu_id
+         WHERE e.id = $1 AND e.dang_hoat_dong AND l.loai = 'KHU_LAU' AND l.dang_hoat_dong",
+    )
+    .bind(emp)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(khu) = khu else { return Ok(()) };
+    let busy: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM shift_members m JOIN shifts s ON s.id = m.shift_id
+                        WHERE m.employee_id = $1 AND (NOT s.da_chot OR s.ngay = $2))",
+    )
+    .bind(emp)
+    .bind(today())
+    .fetch_one(&mut *tx)
+    .await?;
+    if busy {
+        return Ok(());
     }
-    if let Some(other) = open_shift_of_khu(&mut tx, khu.id).await? {
-        let ten: String = sqlx::query_scalar("SELECT ten FROM employees WHERE id = $1").bind(other.employee_id).fetch_one(&mut *tx).await?;
-        return Err(AppError::Conflict(format!("{} đang có ca của {ten}", khu.ten)));
-    }
-    let ngay = today();
-    let shift_id: i64 = sqlx::query_scalar("INSERT INTO shifts (employee_id, khu_id, ngay) VALUES ($1,$2,$3) RETURNING id")
-        .bind(members[0])
-        .bind(khu.id)
-        .bind(ngay)
-        .fetch_one(&mut *tx)
-        .await?;
-    sqlx::query("INSERT INTO shift_members (shift_id, employee_id) SELECT $1, unnest($2::bigint[])").bind(shift_id).bind(&members).execute(&mut *tx).await?;
-    let mut voucher = Value::Null;
-    if !req.items.is_empty() {
-        let kho = kho_tong_id(&mut tx).await?;
-        let v = VoucherInput {
-            loai_phieu: "XUAT_KHO_TONG_SANG_KHU".into(),
-            tu_vi_tri: Some(kho),
-            den_vi_tri: Some(khu.id),
-            employee_id: Some(members[0]),
-            shift_id: Some(shift_id),
-            ghi_chu: Some("Nhận hàng đầu ca".into()),
-            items: req.items,
-            request_id: req.request_id,
-            ngay: None,
-        };
-        voucher = post_tx(&mut tx, user, &v, true).await?.json();
-    }
-    crate::audit::log(&mut tx, Some(user.id), "OPEN_SHIFT", "shift", Some(shift_id.to_string()), json!({"khu_id": khu.id, "members": members})).await?;
+    let shift_id = match open_shift_of_khu(&mut tx, khu).await? {
+        Some(s) => s.id,
+        None => {
+            sqlx::query_scalar("INSERT INTO shifts (employee_id, khu_id, ngay) VALUES ($1,$2,$3) RETURNING id")
+                .bind(emp)
+                .bind(khu)
+                .bind(today())
+                .fetch_one(&mut *tx)
+                .await?
+        }
+    };
+    sqlx::query("INSERT INTO shift_members (shift_id, employee_id) VALUES ($1,$2)").bind(shift_id).bind(emp).execute(&mut *tx).await?;
+    crate::audit::log(&mut tx, Some(user.id), "OPEN_SHIFT", "shift", Some(shift_id.to_string()), json!({"khu_id": khu, "auto": true})).await?;
     tx.commit().await?;
-    Ok(json!({"shift_id": shift_id, "voucher": voucher}))
+    Ok(())
 }
 
 #[derive(Deserialize)]
-pub struct ShiftMembers {
-    pub shift_id: i64,
+pub struct AreaStaff {
+    pub khu_id: i64,
     pub employee_ids: Vec<i64>,
 }
 
-/// Replaces the employees of an open shift (staff rotating during the day/week).
-pub async fn set_shift_members(pool: &PgPool, user: &CurrentUser, req: ShiftMembers) -> AppResult<Value> {
+/// Sets which employees work in an area from their next login (Theo khu → Nhân viên phụ trách).
+pub async fn set_area_staff(pool: &PgPool, user: &CurrentUser, req: AreaStaff) -> AppResult<Value> {
     user.require("ca.chot_khac")?;
-    let mut members: Vec<i64> = Vec::new();
-    for e in &req.employee_ids {
-        if !members.contains(e) {
-            members.push(*e);
-        }
-    }
     let mut tx = pool.begin().await?;
-    lock_shifts(&mut tx).await?;
-    let s = shift_by_id(&mut tx, req.shift_id).await?.ok_or_else(|| AppError::NotFound("Ca".into()))?;
-    if s.da_chot {
-        return Err(AppError::Conflict("Ca này đã được chốt".into()));
+    let khu = load_loc(&mut tx, req.khu_id, "khu").await?;
+    if khu.loai != "KHU_LAU" {
+        return Err(validation("Vui lòng chọn khu/lầu hợp lệ"));
     }
-    check_free(&mut tx, &members, Some(s.id), None).await?;
-    sqlx::query("DELETE FROM shift_members WHERE shift_id = $1").bind(s.id).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO shift_members (shift_id, employee_id) SELECT $1, unnest($2::bigint[])").bind(s.id).bind(&members).execute(&mut *tx).await?;
-    if !members.contains(&s.employee_id) {
-        sqlx::query("UPDATE shifts SET employee_id = $2 WHERE id = $1").bind(s.id).bind(members[0]).execute(&mut *tx).await?;
-    }
-    crate::audit::log(&mut tx, Some(user.id), "SHIFT_MEMBERS", "shift", Some(s.id.to_string()), json!({"members": members})).await?;
+    sqlx::query("UPDATE employees SET khu_id = NULL WHERE khu_id = $1 AND NOT (id = ANY($2))").bind(khu.id).bind(&req.employee_ids).execute(&mut *tx).await?;
+    sqlx::query("UPDATE employees SET khu_id = $1 WHERE id = ANY($2)").bind(khu.id).bind(&req.employee_ids).execute(&mut *tx).await?;
+    crate::audit::log(&mut tx, Some(user.id), "AREA_STAFF", "location", Some(khu.id.to_string()), json!({"employees": req.employee_ids})).await?;
     tx.commit().await?;
-    area_shift(pool, s.khu_id).await
+    Ok(json!({"ok": true}))
 }
 
 #[derive(Deserialize)]
@@ -722,9 +667,8 @@ fn vouchers_json(posted: &[Posted]) -> Value {
 /// Shift close: count what is left in the area (uncounted lines = as recorded, negatives = 0),
 /// book the differences, return everything counted to the central warehouse and lock the shift.
 pub async fn close_shift(pool: &PgPool, user: &CurrentUser, shift_id: i64, counts: &[CountInput]) -> AppResult<Value> {
-    if !user.has("ca.cua_toi") && !user.has("ca.chot_khac") {
-        return Err(AppError::Forbidden("ca.cua_toi".into()));
-    }
+    // the warehouse closes a shift once it has taken the goods back and booked the shortages
+    user.require("ca.chot_khac")?;
     let mut tx = pool.begin().await?;
     let out = close_shift_tx(&mut tx, user, shift_id, counts).await?;
     tx.commit().await?;

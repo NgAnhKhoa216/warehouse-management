@@ -97,6 +97,8 @@ async fn dispatch_inner(ctx: &Ctx, method: &str, params: &Value) -> AppResult<Va
         "auth.login" => {
             let u = auth::login(&pool, &p(params)?).await?;
             *ctx.session.write().await = Some(u.id);
+            // first login of the day opens the shift; a failure here must not block the login
+            let _ = kho::auto_open_shift(&pool, &u).await;
             return to_json(u);
         }
         "auth.logout" => {
@@ -137,14 +139,13 @@ async fn dispatch_inner(ctx: &Ctx, method: &str, params: &Value) -> AppResult<Va
         "kho.stock" => kho::stock(&pool, p(params)?).await?,
         "kho.post" => kho::post(&pool, u, p(params)?).await?,
         "ca.current" => kho::current_shift(&pool, u).await?,
-        "ca.open" => kho::open_shift(&pool, u, p(params)?).await?,
         "ca.khu" => {
             #[derive(Deserialize)]
             struct K { khu_id: i64 }
             kho::area_shift(&pool, p::<K>(params)?.khu_id).await?
         }
         "ca.list" => kho::shift_list(&pool, p(params)?).await?,
-        "ca.thanh_vien" => kho::set_shift_members(&pool, u, p(params)?).await?,
+        "khu.nhan_vien" => kho::set_area_staff(&pool, u, p(params)?).await?,
         "ca.close" => {
             #[derive(Deserialize)]
             struct C { shift_id: i64, #[serde(default)] counts: Vec<kho::CountInput> }

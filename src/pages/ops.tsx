@@ -11,59 +11,37 @@ export function CaPage() {
   const shift = useLoad(() => call<Row | null>("ca.current"), []);
   if (shift.loading && !shift.data) return <div className="page"><Empty>Đang tải ca làm việc…</Empty></div>;
   if (shift.error) return <div className="page"><Empty>{shift.error}</Empty></div>;
-  return shift.data ? <InShift shift={shift.data} onClosed={shift.reload} /> : <OpenShift onOpened={shift.reload} />;
+  return shift.data ? <InShift shift={shift.data} /> : <NoShift />;
 }
 
-function OpenShift({ onOpened }: { onOpened: () => void }) {
-  const { locations, user } = useApp();
-  const areas = locations.filter((l) => l.loai === "KHU_LAU" && l.dang_hoat_dong);
-  const kho = khoTong(locations);
-  const [khu, setKhu] = useState<number | null>(null);
-  if (!user.employee_id) return <div className="page"><Empty>Tài khoản này không gắn với nhân viên nên không mở ca được.</Empty></div>;
-  const openEmpty = () => call("ca.open", { khu_id: khu, items: [] }).then(() => { toast("Đã mở ca"); onOpened(); }, toastError);
+function NoShift() {
+  const { user } = useApp();
   return (
     <div className="page page-flow">
       <header className="page-head">
-        <h1>Mở ca</h1>
-        <p>Chọn khu bạn phụ trách, rồi chọn hàng nhận từ kho tổng. Có thể mở ca mà chưa nhận hàng.</p>
+        <h1>Chưa có ca</h1>
+        <p>{weekday(today())}</p>
       </header>
-      <Chips label="Khu phụ trách" value={khu} onChange={setKhu} options={areas.map((l) => ({ value: l.id, label: l.ten }))} />
-      {areas.length === 0 && <Empty>Chưa có khu/lầu nào. Quản trị viên cần thêm khu trong Danh mục.</Empty>}
-      {khu && (
-        <QuickEntry tone="nhap" sourceId={kho.id} limited={!kho.cho_phep_ton_am} actionLabel="Mở ca và nhận hàng" doneLabel="Đã mở ca, nhận"
-          top={
-            <div className="hint-row">
-              <span>Hàng lấy từ <b>kho tổng</b>. Số “Có” là tồn kho tổng hiện tại.</span>
-              <button className="btn btn-ghost" onClick={openEmpty}>Mở ca, chưa nhận hàng</button>
-            </div>
-          }
-          onSubmit={async (items, _note, rid) => {
-            const r = await call<Row>("ca.open", { khu_id: khu, items, request_id: rid });
-            setTimeout(onOpened, 50);
-            return r.voucher;
-          }} />
-      )}
+      <Empty>
+        {user.employee_id
+          ? "Ca tự mở khi bạn đăng nhập lần đầu trong ngày, nếu đã được phân khu (Quản lý chọn trong mục Theo khu). Nếu kho đã kết ca hôm nay thì ca mới sẽ mở vào ngày mai."
+          : "Tài khoản này không gắn với nhân viên nên không có ca."}
+      </Empty>
     </div>
   );
 }
 
-function InShift({ shift, onClosed }: { shift: Row; onClosed: () => void }) {
+function InShift({ shift }: { shift: Row }) {
   const [mode, setMode] = useState("home");
   const [tick, setTick] = useState(0);
   const khu = shift.khu as Location;
   const back = () => { setMode("home"); setTick((t) => t + 1); };
-  if (mode === "ketca") return <CloseShift shift={shift} head={<ModeHead title="Kết ca" tone="tra" where={khu.ten} onBack={back} />} onDone={onClosed} />;
   if (mode !== "home") return <AreaMode khu={khu} mode={mode} onBack={back} />;
   return (
     <div className="page page-flow">
       <ShiftBanner shift={shift} />
-      <ActionGrid actions={["ban", "nhap", "chuyen", "tra"]} onPick={setMode}
-        extra={
-          <button className="action action-wide tone-ketca" onClick={() => setMode("ketca")}>
-            <span className="action-label">Kết ca</span>
-            <span className="action-desc">Đếm hàng còn lại, trả hết về kho tổng, khoá ca</span>
-          </button>
-        } />
+      <ActionGrid actions={["ban", "nhap", "chuyen", "tra"]} onPick={setMode} />
+      <p className="muted">Cuối ngày kho kiểm kê khu, nhận lại hàng và kết ca.</p>
       <ShiftStock shift={shift} tick={tick} />
     </div>
   );
@@ -83,7 +61,7 @@ function ShiftBanner({ shift }: { shift: Row }) {
         </div>
         <p className="shift-time">Mở lúc {time(shift.thoi_gian_bat_dau)}</p>
       </header>
-      {shift.ngay < today() && <p className="warn">Ca này mở từ ngày {day(shift.ngay)} và chưa kết. Mỗi ngày nên kết ca trước khi mở ca mới.</p>}
+      {shift.ngay < today() && <p className="warn">Ca này mở từ ngày {day(shift.ngay)} và chưa kết. Kho cần kiểm kê khu để kết ca.</p>}
     </>
   );
 }
@@ -132,7 +110,7 @@ function CloseShift({ shift, head, onDone }: { shift: Row; head: React.ReactNode
     const lost = (result.reconciled as Row[]).filter((r) => r.that_thoat > 0);
     return (
       <div className="page page-flow">
-        <header className="page-head"><h1>Đã kết ca</h1><p>Ca ngày {day(shift.ngay)} tại {shift.khu.ten} · mở lúc {time(shift.thoi_gian_bat_dau)}, kết lúc {time(new Date().toISOString())}. Hàng thực tế đã được trả về kho tổng.</p></header>
+        <header className="page-head"><h1>Đã kết ca</h1><p>Ca ngày {day(shift.ngay)} tại {shift.khu.ten} · mở lúc {time(shift.thoi_gian_bat_dau)}, kết lúc {time(new Date().toISOString())}. Hàng thực tế đã được nhập lại kho tổng.</p></header>
         <section className="panel">
           <h2>{lost.length ? `Hàng thiếu được ghi thất thoát (${shift.khu.ten} đền hàng)` : "Không có hàng thiếu"}</h2>
           {lost.length > 0 && (
@@ -150,7 +128,7 @@ function CloseShift({ shift, head, onDone }: { shift: Row; head: React.ReactNode
   return (
     <div className="page page-flow">
       {head}
-      <p className="lead">Đếm hàng còn lại tại khu. Chạm <b>Đủ</b> nếu khớp, hoặc chạm ô số để nhập số đếm. Dòng không đếm được tính là đủ.</p>
+      <p className="lead">Ca {weekday(shift.ngay)} · nhân viên: <b>{memberNames(shift) || "không có"}</b>. Đếm hàng khu trả về: chạm <b>Đủ</b> nếu khớp hoặc nhập số đếm; dòng không đếm tính là đủ. Hàng đếm được nhập lại kho tổng, phần thiếu {shift.khu.ten} đền, rồi ca được kết.</p>
       {negatives > 0 && <p className="warn">Có {negatives} món đang âm do bán/chuyển vượt số đã nhận. Khi kết ca sẽ ghi phiếu điều chỉnh bù về 0 để quản lý kiểm tra.</p>}
       {stock.loading ? <Empty>Đang tải…</Empty> : <CountList rows={base} counts={counts} setCounts={setCounts} tone="tra" />}
       <div className="close-summary">
@@ -158,7 +136,7 @@ function CloseShift({ shift, head, onDone }: { shift: Row; head: React.ReactNode
         <div><small>Thừa</small><b className={thua ? "pos" : ""}>{fmt(thua)}</b></div>
         <div><small>Trả về kho tổng</small><b>{fmt(traVe)}</b></div>
       </div>
-      <button className="btn btn-primary btn-xl tone-tra" onClick={() => setConfirm(true)}>Kết ca và trả hàng</button>
+      <button className="btn btn-primary btn-xl tone-tra" onClick={() => setConfirm(true)}>Nhập hàng về kho và kết ca</button>
       <Sheet open={confirm} onClose={() => setConfirm(false)} title="Xác nhận kết ca" tone="tra">
         <div className="confirm-body">
           <p>Sau khi kết ca, phiếu trong ca sẽ bị khoá, không sửa được.</p>
@@ -371,22 +349,20 @@ export function KhuPage() {
   const locs = locations.filter((l) => l.dang_hoat_dong).sort((a, b) => (a.loai === b.loai ? a.ten.localeCompare(b.ten, "vi") : a.loai === "KHO_TONG" ? -1 : 1));
   const [id, setId] = useState<number | null>(null);
   const [mode, setMode] = useState("home");
-  const [closing, setClosing] = useState<Row | null>(null);
   const [tick, setTick] = useState(0);
   const loc = locations.find((l) => l.id === id);
-  const back = () => { setMode("home"); setClosing(null); setTick((t) => t + 1); };
-  if (loc && closing) return <CloseShift shift={closing} head={<ModeHead title="Kết ca" tone="tra" where={loc.ten} onBack={back} />} onDone={back} />;
+  const back = () => { setMode("home"); setTick((t) => t + 1); };
   if (loc && mode !== "home") return <AreaMode khu={loc} mode={mode} onBack={back} />;
   return (
     <div className="page page-flow">
       <header className="page-head">
         <h1>Thao tác theo khu</h1>
-        <p>Chọn khu để xếp nhân viên vào ca, nhận hàng, bán, chuyển hoặc trả về kho tổng. Bán tại sảnh trừ thẳng tồn kho tổng.</p>
+        <p>Chọn khu để phân nhân viên, nhận hàng, bán, chuyển hoặc trả về kho tổng. Bán tại sảnh trừ thẳng tồn kho tổng.</p>
       </header>
       <Chips label="Khu" value={id} onChange={setId} options={locs.map((l) => ({ value: l.id, label: l.loai === "KHO_TONG" ? "Sảnh (bán từ kho tổng)" : l.ten }))} />
       {loc ? (
         <>
-          {loc.loai === "KHU_LAU" && <AreaShift key={`${loc.id}-${tick}`} khu={loc} onClose={setClosing} />}
+          {loc.loai === "KHU_LAU" && <AreaStaff key={`${loc.id}-${tick}`} khu={loc} />}
           <ActionGrid actions={loc.loai === "KHO_TONG" ? ["ban"] : ["ban", "nhap", "chuyen", "tra"]} onPick={setMode} />
           <LocationStock loc={loc} tick={tick} />
           {loc.loai === "KHU_LAU" && <ShiftHistory khuId={loc.id} tick={tick} />}
@@ -396,11 +372,11 @@ export function KhuPage() {
   );
 }
 
-/** Tick boxes to choose the employees of a shift (staff rotate by day or week). */
+/** Tick boxes to choose the employees of an area (staff rotate by day or week). */
 function EmployeePicker({ value, onChange }: { value: number[]; onChange: (v: number[]) => void }) {
   const { employees } = useApp();
   return (
-    <div className="chips" role="group" aria-label="Nhân viên trong ca">
+    <div className="chips" role="group" aria-label="Nhân viên phụ trách khu">
       {employees.filter((e) => e.dang_hoat_dong).map((e) => {
         const on = value.includes(e.id);
         return (
@@ -414,70 +390,45 @@ function EmployeePicker({ value, onChange }: { value: number[]; onChange: (v: nu
   );
 }
 
-function AreaShift({ khu, onClose }: { khu: Location; onClose: (shift: Row) => void }) {
-  const { can } = useApp();
+/** Who works in an area (from their next login) and today's shift, which opens by itself on the first login. */
+function AreaStaff({ khu }: { khu: Location }) {
+  const { can, employees, reloadRefs } = useApp();
   const manage = can("ca.chot_khac");
   const shift = useLoad(() => call<Row | null>("ca.khu", { khu_id: khu.id }), [khu.id]);
-  const [pick, setPick] = useState<number[]>([]);
-  const [editing, setEditing] = useState(false);
+  const assigned = employees.filter((e) => e.khu_id === khu.id).map((e) => e.id);
+  const [pick, setPick] = useState<number[]>(assigned);
   const [busy, setBusy] = useState(false);
   const s = shift.data;
-  const run = async (f: () => Promise<unknown>, msg: string) => {
+  const changed = pick.length !== assigned.length || pick.some((id) => !assigned.includes(id));
+  const save = async () => {
     setBusy(true);
     try {
-      await f();
-      toast(msg);
-      setEditing(false);
-      shift.reload();
+      await call("khu.nhan_vien", { khu_id: khu.id, employee_ids: pick });
+      await reloadRefs();
+      toast(`Đã phân nhân viên cho ${khu.ten}`);
     } catch (e) {
       toastError(e);
     } finally {
       setBusy(false);
     }
   };
-  if (shift.loading && !s) return <section className="panel"><Empty>Đang tải ca…</Empty></section>;
-  if (!s) {
-    return (
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Ca hôm nay · {weekday(today())}</h2>
-          <p className="muted">{khu.ten} chưa có ca đang mở.{manage ? " Chọn nhân viên làm ca rồi bấm Mở ca." : ""}</p>
-        </div>
-        {manage && (
-          <>
-            <EmployeePicker value={pick} onChange={setPick} />
-            <button className="btn btn-primary" disabled={!pick.length || busy}
-              onClick={() => run(() => call("ca.open", { khu_id: khu.id, employee_ids: pick }), `Đã mở ca tại ${khu.ten}`)}>
-              Mở ca ({pick.length} nhân viên)
-            </button>
-          </>
-        )}
-      </section>
-    );
-  }
   return (
     <section className="panel">
       <div className="panel-head">
-        <h2>Ca đang mở · {weekday(s.ngay)}</h2>
-        <p className="muted">Mở lúc {time(s.thoi_gian_bat_dau)} · Nhân viên: <b>{memberNames(s)}</b></p>
-        {s.ngay < today() && <p className="warn">Ca này mở từ ngày {day(s.ngay)} và chưa kết.</p>}
+        <h2>{s ? `Ca đang mở · ${weekday(s.ngay)}` : `Hôm nay · ${weekday(today())}`}</h2>
+        <p className="muted">
+          {s ? <>Mở lúc {time(s.thoi_gian_bat_dau)} · Đã vào ca: <b>{memberNames(s)}</b></> : "Chưa có ca. Ca tự mở khi nhân viên phụ trách đăng nhập lần đầu trong ngày."}
+        </p>
+        {s && s.ngay < today() && <p className="warn">Ca này mở từ ngày {day(s.ngay)} và chưa kết. Kiểm kê khu để kết ca.</p>}
       </div>
-      {manage && (
-        <div className="row">
-          <button className="btn" onClick={() => { setPick((s.members as Row[]).map((m) => m.id)); setEditing(true); }}>Đổi nhân viên trong ca</button>
-          <button className="btn btn-primary tone-ketca" onClick={() => onClose(s)}>Kết ca</button>
-        </div>
-      )}
-      <Sheet open={editing} onClose={() => setEditing(false)} title={`Nhân viên ca · ${khu.ten}`}>
-        <div className="confirm-body">
-          <p className="muted">Chọn những người đang làm ca này. Nhân viên đang ở ca khác phải được kết ca hoặc bỏ khỏi ca đó trước.</p>
+      <span className="field-label">Nhân viên phụ trách</span>
+      {manage ? (
+        <>
           <EmployeePicker value={pick} onChange={setPick} />
-          <button className="btn btn-primary btn-xl" disabled={!pick.length || busy}
-            onClick={() => run(() => call("ca.thanh_vien", { shift_id: s.id, employee_ids: pick }), "Đã cập nhật nhân viên trong ca")}>
-            Lưu
-          </button>
-        </div>
-      </Sheet>
+          {changed && <button className="btn btn-primary" disabled={busy} onClick={save}>Lưu phân khu ({pick.length} nhân viên)</button>}
+          <p className="muted">Áp dụng từ lần đăng nhập đầu tiên của ngày tiếp theo mà nhân viên chưa có ca.</p>
+        </>
+      ) : <p>{employees.filter((e) => e.khu_id === khu.id).map((e) => e.ten).join(", ") || "Chưa phân"}</p>}
     </section>
   );
 }
@@ -598,6 +549,7 @@ export function KiemKePage() {
   const stock = useLoad(() => (locId ? rows("kho.stock", { location_id: locId }) : Promise.resolve([])), [locId, tick]);
   const loc = locations.find((l) => l.id === locId);
   const isKhu = loc?.loai === "KHU_LAU";
+  const open = useLoad(() => (isKhu ? call<Row | null>("ca.khu", { khu_id: locId }) : Promise.resolve(null)), [locId, tick]);
   const shiftsToday = useLoad(() => (isKhu ? rows("ca.list", { khu_id: locId, from: today(), to: today() }) : Promise.resolve([])), [locId]);
   const staffToday = [...new Set((shiftsToday.data ?? []).flatMap((s) => (s.members as Row[]).map((m) => m.ten)))].join(", ");
   // areas first: the end-of-day count is done area by area
@@ -626,11 +578,15 @@ export function KiemKePage() {
       setBusy(false);
     }
   };
+  if (isKhu && open.data) {
+    return <CloseShift key={open.data.id} shift={open.data} head={<ModeHead title="Kiểm kê & kết ca" tone="tra" where={loc!.ten} onBack={() => setLocId(null)} />}
+      onDone={() => { setLocId(null); setTick((t) => t + 1); }} />;
+  }
   return (
     <div className="page page-flow">
       <header className="page-head">
         <h1>Kiểm kê cuối ngày theo khu</h1>
-        <p>{weekday(today())}. Chỉ những dòng đã đếm mới được ghi. Hàng thiếu ở khu được ghi cho khu đền hàng; ở kho tổng ghi cho nhân viên chịu trách nhiệm.</p>
+        <p>{weekday(today())}. Khu đang có ca: kho đếm hàng trả về, nhập lại kho tổng và kết ca. Khu không có ca hoặc kho tổng: chỉ những dòng đã đếm mới được ghi. Hàng thiếu ở khu được ghi cho khu đền hàng; ở kho tổng ghi cho nhân viên chịu trách nhiệm.</p>
       </header>
       <div className="field">
         <span className="field-label">Khu kiểm kê</span>
