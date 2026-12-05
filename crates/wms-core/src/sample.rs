@@ -26,6 +26,7 @@ fn voucher(loai: &str, tu: Option<i64>, den: Option<i64>, shift: Option<i64>, no
         ghi_chu: note.map(String::from),
         items: lines,
         request_id: None,
+        nhap_khong_bao: false,
         ngay: None,
     }
 }

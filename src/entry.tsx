@@ -2,17 +2,19 @@
 // Kết ca / Kiểm kê, and the coloured action tiles of a shift/area.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "@/lib/api";
-import { fmt, norm, round3 } from "@/lib/kho";
+import { day, fmt, money, norm, round3 } from "@/lib/kho";
 import type { Line, Location, Product, Row } from "@/types";
 import { Chips, Empty, QtySheet, Sheet, StockList, khoTong, rows, toast, toastError, useApp, useLoad } from "@/ui";
 
-type Posted = { so_phieu?: string } | null | undefined;
+type Posted = { so_phieu?: string; phat?: { so_tien: number; hang: string; phieu_bo_sung: string } } | null | undefined;
 
-export function QuickEntry({ tone, sourceId, limited = true, overAllowed = false, actionLabel, doneLabel, onSubmit, top, blockedReason, notePlaceholder, requireNote }: {
+export function QuickEntry({ tone, sourceId, limited = true, overAllowed = false, overWarning, actionLabel, doneLabel, onSubmit, top, blockedReason, notePlaceholder, requireNote }: {
   tone: string;
   sourceId?: number | null;
   limited?: boolean;
   overAllowed?: boolean;
+  /** Shown on the slip while some line exceeds the stock. */
+  overWarning?: string;
   actionLabel: string;
   doneLabel: string;
   onSubmit: (items: Line[], note: string, requestId: string) => Promise<Posted>;
@@ -78,6 +80,7 @@ export function QuickEntry({ tone, sourceId, limited = true, overAllowed = false
       const r = await onSubmit(lines, note.trim(), requestId.current);
       requestId.current = crypto.randomUUID();
       toast(`${doneLabel} ${lines.length} mặt hàng${r?.so_phieu ? ` · ${r.so_phieu}` : ""}`);
+      if (r?.phat) toast(`Khu bị phạt ${money(r.phat.so_tien)} vì nhập hàng không báo (${r.phat.hang}). Đã tự lập phiếu bổ sung ${r.phat.phieu_bo_sung}.`, "err");
       setLines([]);
       setNote("");
       setSlipOpen(false);
@@ -114,6 +117,7 @@ export function QuickEntry({ tone, sourceId, limited = true, overAllowed = false
       {(notePlaceholder || requireNote) && (
         <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder={notePlaceholder || "Ghi chú"} aria-label="Ghi chú" />
       )}
+      {overWarning && lines.some((l) => l.so_luong > (stock.get(l.product_id) ?? 0)) && <p className="warn penalty-note">{overWarning}</p>}
       {blockedReason && <p className="warn">{blockedReason}</p>}
       <button className="btn btn-primary btn-xl" disabled={!lines.length || busy || !!blockedReason} onClick={submit}>
         {busy ? "Đang ghi…" : `${actionLabel}${lines.length ? ` (${lines.length})` : ""}`}
@@ -221,17 +225,39 @@ export function AreaMode({ khu, mode, onBack }: { khu: Location; mode: string; o
         </div>
       ),
       submit: (items: Line[], note: string, rid: string) => post({ loai_phieu: "LUAN_CHUYEN", tu_vi_tri: khu.id, den_vi_tri: dest, items, ghi_chu: note }, rid) },
-    tra: { sourceId: khu.id, limited: true, actionLabel: "Trả về kho tổng", doneLabel: "Đã trả",
-      top: <p className="lead">Hàng trả sẽ cộng vào <b>{kho.ten}</b>. Dùng “Tất cả” trên bàn phím để trả hết một món.</p>,
-      submit: (items: Line[], note: string, rid: string) => post({ loai_phieu: "TRA_VE_KHO_TONG", tu_vi_tri: khu.id, den_vi_tri: kho.id, items, ghi_chu: note || "Trả hàng về kho tổng" }, rid) },
-  }[mode] as { sourceId: number; limited: boolean; over?: boolean; actionLabel: string; doneLabel: string; blocked?: string | null; top?: React.ReactNode; submit: (i: Line[], n: string, r: string) => Promise<Row> };
+    tra: { sourceId: khu.id, limited: true, over: true, actionLabel: "Trả về kho tổng", doneLabel: "Đã trả",
+      overWarning: `Có món trả nhiều hơn tồn của khu: khu đã nhập hàng mà không báo. Khi trả, phần thiếu được tự lập phiếu nhập bổ sung và khu bị phạt ${money(PHAT)} (một lần cho phiếu này).`,
+      top: <p className="lead">Hàng trả sẽ cộng vào <b>{kho.ten}</b>. Dùng “Tất cả” trên bàn phím để trả hết một món. Quên báo nhập vẫn chọn món “Hết” để trả được, nhưng khu bị phạt {money(PHAT)}.</p>,
+      submit: (items: Line[], note: string, rid: string) => post({ loai_phieu: "TRA_VE_KHO_TONG", tu_vi_tri: khu.id, den_vi_tri: kho.id, items, ghi_chu: note || "Trả hàng về kho tổng", nhap_khong_bao: true }, rid) },
+  }[mode] as { sourceId: number; limited: boolean; over?: boolean; overWarning?: string; actionLabel: string; doneLabel: string; blocked?: string | null; top?: React.ReactNode; submit: (i: Line[], n: string, r: string) => Promise<Row> };
   const a = ACTIONS[mode];
   return (
     <div className="page">
       <ModeHead title={a.title} tone={a.tone} where={khu.ten} onBack={onBack} />
-      <QuickEntry key={`${khu.id}-${mode}`} tone={a.tone} sourceId={m.sourceId} limited={m.limited} overAllowed={!!m.over}
+      <QuickEntry key={`${khu.id}-${mode}`} tone={a.tone} sourceId={m.sourceId} limited={m.limited} overAllowed={!!m.over} overWarning={m.overWarning}
         actionLabel={m.actionLabel} doneLabel={m.doneLabel} blockedReason={m.blocked} top={m.top} onSubmit={m.submit} />
     </div>
+  );
+}
+
+/** Fine per case of goods returned that the area received without reporting (matches the backend). */
+export const PHAT = 10000;
+
+export type Penalty = { location_id: number; khu_ten: string; so_lan: number; so_tien: number; khoan: { id: number; ngay: string; noi_dung: string; so_tien: number | null }[] };
+
+/** Red warning of an area's unpaid fines; it stays until each fine is ticked paid in Khu đền hàng. */
+export function PenaltyBanner({ items }: { items: Penalty[] | null }) {
+  if (!items?.length) return null;
+  return (
+    <section className="penalty" role="alert">
+      {items.map((p) => (
+        <div key={p.location_id}>
+          <h2>{p.khu_ten}: phạt {money(p.so_tien)} chưa đóng</h2>
+          <p>{p.so_lan} lần nhập hàng không báo, phát hiện khi trả hàng về kho. Cảnh báo này còn đến khi tick “Đã đóng tiền” trong Khu đền hàng.</p>
+          <ul>{p.khoan.map((k) => <li key={k.id}>{day(k.ngay)} · {k.noi_dung}</li>)}</ul>
+        </div>
+      ))}
+    </section>
   );
 }
 

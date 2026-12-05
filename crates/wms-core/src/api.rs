@@ -168,6 +168,7 @@ async fn dispatch_inner(ctx: &Ctx, method: &str, params: &Value) -> AppResult<Va
             need!("denhang");
             kho::compensation_list(&pool, params.get("da_dong").and_then(Value::as_bool).unwrap_or(false)).await?
         }
+        "denhang.phat" => kho::penalties(&pool, u).await?,
         "denhang.add" => { need!("denhang"); kho::compensation_add(&pool, u, p(params)?).await? }
         "denhang.update" => { need!("denhang"); kho::compensation_update(&pool, u, p(params)?).await? }
 

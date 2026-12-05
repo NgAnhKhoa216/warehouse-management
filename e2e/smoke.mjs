@@ -250,6 +250,26 @@ try {
   await page.locator(".dh-group").filter({ hasText: "Lầu 1 - Khu B" }).waitFor();
   await shot("admin-khudenhang");
 
+  step("admin: return goods the area took without reporting, the area is fined until paid");
+  await nav("Theo khu");
+  await page.getByRole("radio", { name: "Lầu 1 - Khu B" }).click();
+  await page.locator(".action").filter({ hasText: "Trả về kho" }).click();
+  await pick("Pepsi", 3);
+  await slip().getByText(/khu đã nhập hàng mà không báo/).waitFor();
+  await slip().getByRole("button", { name: /Trả về kho tổng/ }).click();
+  await toast(/Khu bị phạt 10\.000 đ vì nhập hàng không báo/);
+  await page.getByRole("button", { name: /Quay lại|←/ }).first().click();
+  await page.locator(".penalty").getByText(/Lầu 1 - Khu B: phạt 10\.000 đ chưa đóng/).waitFor();
+  await page.getByRole("radio", { name: /⚠ Lầu 1 - Khu B · bị phạt/ }).waitFor();
+  await shot("admin-phat-khu");
+  await nav("Kho tổng");
+  await page.getByRole("tab", { name: "Khu đền hàng" }).click();
+  await page.locator(".dh-row").filter({ hasText: "Phạt nhập hàng không báo" }).getByRole("checkbox").check();
+  await toast(/Đã đóng: Lầu 1 - Khu B/);
+  await nav("Theo khu");
+  await page.getByRole("heading", { name: "Thao tác theo khu" }).waitFor();
+  if (await page.locator(".penalty").count()) throw new Error("penalty banner still shown after paying");
+
   step("admin: borrow from another branch, return part of it");
   await nav("Mượn – trả");
   await page.getByRole("radio", { name: "Chi nhánh Quận 1" }).click();

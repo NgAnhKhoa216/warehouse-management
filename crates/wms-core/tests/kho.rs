@@ -541,3 +541,87 @@ async fn borrowing_and_lending_between_branches(pool: PgPool) {
     login(&ctx, "admin", "Admin1234").await;
     assert_integrity(&ctx).await;
 }
+
+/// A backup made by an older version restores into this version and is upgraded by the migrations.
+#[sqlx::test(migrator = "wms_core::db::MIGRATOR")]
+async fn backup_from_an_older_version_restores_and_upgrades(pool: PgPool) {
+    if which("pg_dump").is_none() && std::env::var_os("WMS_PG_BIN_DIR").is_none() {
+        eprintln!("skipping: pg_dump not found (set WMS_PG_BIN_DIR)");
+        return;
+    }
+    // an "old" database at the v0.3 schema (migrations up to 20261203), with some data
+    let ctx = ctx_for(&pool).await;
+    let old_name = format!("wms_old_{}", Uuid::new_v4().simple());
+    sqlx::query(&format!("CREATE DATABASE {old_name}")).execute(&pool).await.unwrap();
+    let mut old_cfg = ctx.db.clone();
+    old_cfg.database = old_name.clone();
+    let url = std::env::var("DATABASE_URL").unwrap();
+    let old_url = format!("{}/{old_name}", url.rsplit_once('/').unwrap().0);
+    let old_pool = PgPool::connect(&old_url).await.unwrap();
+    let mut old = sqlx::migrate::Migrator::new(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations"))).await.unwrap();
+    old.migrations = std::borrow::Cow::Owned(old.migrations.iter().filter(|m| m.version <= 20261203000001).cloned().collect());
+    old.run(&old_pool).await.unwrap();
+    sqlx::query("INSERT INTO products (ma_hang, ten_hang, don_vi_tinh) VALUES ('OLD1', 'Hàng bản cũ', 'cái')").execute(&old_pool).await.unwrap();
+    let kho: i64 = sqlx::query_scalar("SELECT id FROM locations WHERE loai = 'KHO_TONG'").fetch_one(&old_pool).await.unwrap();
+    let khu: i64 = sqlx::query_scalar("INSERT INTO locations (ten, loai) VALUES ('Khu cũ', 'KHU_LAU') RETURNING id").fetch_one(&old_pool).await.unwrap();
+    let emp: i64 = sqlx::query_scalar("INSERT INTO employees (ma_nv, ten) VALUES ('NVC', 'Nhân viên cũ') RETURNING id").fetch_one(&old_pool).await.unwrap();
+    let shift: i64 = sqlx::query_scalar("INSERT INTO shifts (employee_id, khu_id, ngay) VALUES ($1, $2, current_date) RETURNING id").bind(emp).bind(khu).fetch_one(&old_pool).await.unwrap();
+    sqlx::query("INSERT INTO shift_members (shift_id, employee_id) VALUES ($1, $2)").bind(shift).bind(emp).execute(&old_pool).await.unwrap();
+    let _ = kho;
+    old_pool.close().await;
+    let file = ctx.backup_dir.join("old.wmsbak");
+    backup::backup(&old_cfg, &file).await.unwrap();
+
+    // the current database has newer data; restoring the old file replaces it and upgrades it
+    rpc(&ctx, "auth.setup", json!({"username": "admin", "full_name": "A", "password": "Admin1234"})).await;
+    rpc(&ctx, "system.sample_data", json!({})).await;
+    rpc(&ctx, "backup.restore", json!({"path": file, "confirm": "RESTORE"})).await;
+    let p2 = ctx.pool().await;
+    let names: Vec<String> = sqlx::query_scalar("SELECT ten_hang FROM products").fetch_all(&p2).await.unwrap();
+    assert_eq!(names, vec!["Hàng bản cũ".to_string()]);
+    let latest: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations").fetch_one(&p2).await.unwrap();
+    assert_eq!(latest, db::MIGRATOR.migrations.last().unwrap().version);
+    // upgraded the old data: the open area shift was closed, the employee assigned to their area
+    let (open, assigned): (i64, Option<i64>) = sqlx::query_as("SELECT (SELECT count(*) FROM shifts WHERE NOT da_chot), (SELECT khu_id FROM employees WHERE ma_nv = 'NVC')").fetch_one(&p2).await.unwrap();
+    assert_eq!((open, assigned), (0, Some(khu)));
+    sqlx::query(&format!("DROP DATABASE {old_name}")).execute(&p2).await.unwrap();
+}
+
+#[sqlx::test(migrator = "wms_core::db::MIGRATOR")]
+async fn returning_unreported_goods_books_the_receipt_and_fines_the_area(pool: PgPool) {
+    let ctx = ctx_for(&pool).await;
+    let s = shop(&ctx).await;
+    rpc(&ctx, "khu.nhan_vien", json!({"khu_id": s.khu_a, "employee_ids": [s.nv1]})).await;
+    login(&ctx, "nvan", "Moi12345").await;
+    rpc(&ctx, "kho.post", json!({"loai_phieu": "XUAT_KHO_TONG_SANG_KHU", "tu_vi_tri": s.kho, "den_vi_tri": s.khu_a, "items": [{"product_id": s.nuoc, "so_luong": 2}]})).await;
+    let ret = |rid: Uuid, flag: bool| json!({"loai_phieu": "TRA_VE_KHO_TONG", "tu_vi_tri": s.khu_a, "den_vi_tri": s.kho, "request_id": rid, "nhap_khong_bao": flag,
+        "items": [{"product_id": s.nuoc, "so_luong": 5}, {"product_id": s.banh, "so_luong": 3}]});
+    // without confirming, the shortage is refused as before
+    assert!(matches!(rpc_err(&ctx, "kho.post", ret(Uuid::new_v4(), false)).await, AppError::InsufficientStock(_)));
+    assert!(rpc(&ctx, "denhang.phat", json!({})).await.as_array().unwrap().is_empty());
+
+    let rid = Uuid::new_v4();
+    let r = rpc(&ctx, "kho.post", ret(rid, true)).await;
+    assert_eq!(r["phat"]["so_tien"], 10000, "{r}");
+    assert!(r["phat"]["hang"].as_str().unwrap().contains("Nước suối × 3"), "{r}");
+    // a retry of the same request posts nothing more
+    rpc(&ctx, "kho.post", ret(rid, true)).await;
+    assert_eq!((bal(&pool, s.nuoc, s.khu_a).await, bal(&pool, s.banh, s.khu_a).await), (0.0, 0.0));
+    assert_eq!((bal(&pool, s.nuoc, s.kho).await, bal(&pool, s.banh, s.kho).await), (100.0, 100.0));
+    let phat = rpc(&ctx, "denhang.phat", json!({})).await;
+    assert_eq!((phat[0]["location_id"].as_i64(), phat[0]["so_lan"].as_i64(), phat[0]["so_tien"].as_f64()), (Some(s.khu_a), Some(1), Some(10000.0)), "{phat}");
+    // another area's staff do not see it
+    login(&ctx, "admin", "Admin1234").await;
+    rpc(&ctx, "khu.nhan_vien", json!({"khu_id": s.khu_b, "employee_ids": [s.nv2]})).await;
+    login(&ctx, "binh", "Moi12345").await;
+    assert!(rpc(&ctx, "denhang.phat", json!({})).await.as_array().unwrap().is_empty());
+
+    // owed by the area, until marked paid
+    login(&ctx, "admin", "Admin1234").await;
+    let list = rpc(&ctx, "denhang.list", json!({})).await;
+    let fine = list.as_array().unwrap().iter().find(|c| c["phat"] == true).unwrap().clone();
+    assert_eq!((fine["location_id"].as_i64(), fine["employee_id"].is_null()), (Some(s.khu_a), true));
+    rpc(&ctx, "denhang.update", json!({"id": fine["id"], "da_dong": true})).await;
+    assert!(rpc(&ctx, "denhang.phat", json!({})).await.as_array().unwrap().is_empty());
+    assert_integrity(&ctx).await;
+}

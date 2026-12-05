@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { call } from "@/lib/api";
 import { fmt, money, norm, time, day, round3, today, weekday } from "@/lib/kho";
 import type { Location, Row } from "@/types";
-import { ActionGrid, AreaMode, CountList, LocationStock, ModeHead, QuickEntry, countTotals, post, toCountRows } from "@/entry";
+import { ActionGrid, AreaMode, CountList, LocationStock, ModeHead, PenaltyBanner, QuickEntry, countTotals, post, toCountRows } from "@/entry";
+import type { Penalty } from "@/entry";
 import { Chips, Empty, Field, Sheet, StockList, Tabs, khoTong, rows, toast, toastError, useApp, useLoad } from "@/ui";
 
 // ================= Ca làm việc (kho) =================
@@ -110,6 +111,7 @@ export function KhuCuaToiPage() {
   const khuId = employees.find((e) => e.id === user.employee_id)?.khu_id;
   const khu = locations.find((l) => l.id === khuId && l.loai === "KHU_LAU" && l.dang_hoat_dong);
   const back = () => { setMode("home"); setTick((t) => t + 1); };
+  const phat = useLoad(() => rows<Penalty>("denhang.phat"), [tick]);
   if (!khu) {
     return (
       <div className="page page-flow">
@@ -127,6 +129,7 @@ export function KhuCuaToiPage() {
           <h1>{khu.ten}</h1>
         </div>
       </header>
+      <PenaltyBanner items={phat.data} />
       <ActionGrid actions={["ban", "nhap", "chuyen", "tra"]} onPick={setMode} />
       <p className="muted">Cuối ngày kho kiểm kê khu và nhận lại hàng.</p>
       <AreaToday khu={khu} tick={tick} />
@@ -337,7 +340,7 @@ function DenHang() {
                   <button className="btn btn-ghost" onClick={() => update(r, { da_dong: false }, "Đã chuyển lại vào chưa đóng")}>Bỏ đánh dấu</button>
                 )}
                 <div className="dh-what">
-                  <b>{r.ten_hang ? `${r.ten_hang} × ${fmt(r.so_luong)} ${r.don_vi_tinh}` : r.noi_dung}</b>
+                  <b>{r.phat && <span className="tag-phat">Phạt</span>}{r.ten_hang ? `${r.ten_hang} × ${fmt(r.so_luong)} ${r.don_vi_tinh}` : r.noi_dung}</b>
                   <small className="muted">
                     {day(r.ngay)}{r.location_ten && !r.location_id && ` · ${r.location_ten}`}{r.nhan_vien_ca && ` · Nhân viên ca: ${r.nhan_vien_ca}`}{r.so_phieu && ` · ${r.so_phieu}`}{r.ten_hang && r.noi_dung && ` · ${r.noi_dung}`}
                     {r.dong_luc && ` · đóng ${new Date(r.dong_luc).toLocaleDateString("vi-VN")}`}
@@ -421,6 +424,8 @@ export function KhuPage() {
   const [tick, setTick] = useState(0);
   const loc = locations.find((l) => l.id === id);
   const back = () => { setMode("home"); setTick((t) => t + 1); };
+  const phat = useLoad(() => rows<Penalty>("denhang.phat"), [tick]);
+  const fined = new Set((phat.data ?? []).map((p) => p.location_id));
   if (loc && mode !== "home") return <AreaMode khu={loc} mode={mode} onBack={back} />;
   return (
     <div className="page page-flow">
@@ -428,7 +433,8 @@ export function KhuPage() {
         <h1>Thao tác theo khu</h1>
         <p>Chọn khu để phân nhân viên, nhận hàng, bán, chuyển hoặc trả về kho tổng. Bán tại sảnh trừ thẳng tồn kho tổng.</p>
       </header>
-      <Chips label="Khu" value={id} onChange={setId} options={locs.map((l) => ({ value: l.id, label: l.loai === "KHO_TONG" ? "Sảnh (bán từ kho tổng)" : l.ten }))} />
+      <PenaltyBanner items={phat.data} />
+      <Chips label="Khu" value={id} onChange={setId} options={locs.map((l) => ({ value: l.id, label: l.loai === "KHO_TONG" ? "Sảnh (bán từ kho tổng)" : fined.has(l.id) ? `⚠ ${l.ten} · bị phạt` : l.ten }))} />
       {loc ? (
         <>
           {loc.loai === "KHU_LAU" && <AreaStaff key={`${loc.id}-${tick}`} khu={loc} />}

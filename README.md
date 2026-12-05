@@ -4,14 +4,14 @@ Phần mềm quản lý kho chạy offline trên Windows: **Tauri 2 + Rust** (ba
 
 > English summary: offline desktop WMS. Rust core (`crates/wms-core`) holds all business rules and permission checks, the Tauri shell (`src-tauri`) exposes a single `rpc` command, the React UI (`src`) is in Vietnamese. Data lives in a local PostgreSQL 16 service installed by the Windows installer. See "Build" and "Limitations" below.
 
-## Tính năng (v0.5 — theo bản demo "Kho chi nhánh" của khách hàng)
+## Tính năng (v0.6 — theo bản demo "Kho chi nhánh" của khách hàng)
 
 Mô hình: **một kho tổng** (có quầy bán tại sảnh) cấp hàng cho **nhiều khu/lầu bán hàng**. **Ca làm việc là ca của kho**: Quản trị hoặc Thủ kho bấm **Mở ca** đầu ngày và **Kết ca** sau khi đã kiểm kê và nhận lại hàng các khu; mọi phiếu ghi trong lúc ca mở thuộc ca đó và bị khoá khi kết ca. **Nhân viên khu không cần ca**: quản lý phân nhân viên cho khu (xoay theo ngày/tuần), nhân viên nhận hàng, bán, chuyển khu, trả về kho tại khu được phân. Mọi biến động kho là một **phiếu** ghi một lần, không sửa/xoá; sai sót được sửa bằng phiếu điều chỉnh.
 
 | Màn hình | Vai trò thấy (mặc định) | Nội dung |
 |---|---|---|
 | Ca làm việc | Thủ kho, Quản lý, Quản trị | Mở ca / Kết ca của kho (ngày, giờ, người mở/kết); khi kết ca báo các khu còn hàng chưa nhận về; lịch sử ca 14 ngày |
-| Khu của tôi | Nhân viên ca | Khu được phân; ô thao tác màu: Bán hàng, Nhận thêm, Chuyển khu, Trả về kho; tồn tại khu và tóm tắt trong ngày |
+| Khu của tôi | Nhân viên ca | Khu được phân; ô thao tác màu: Bán hàng, Nhận thêm, Chuyển khu, Trả về kho; tồn tại khu và tóm tắt trong ngày; **cảnh báo đỏ khi khu bị phạt** chưa đóng |
 | Kho tổng | Thủ kho, Quản lý, Quản trị | Nhập từ NCC, Xuất sang khu, Bán tại sảnh, Tồn kho tổng, **Khu đền hàng** (gộp theo khu, kèm nhân viên khu hôm đó; vẫn có thể ghi đền cho một nhân viên; nhập số tiền, đánh dấu đã đóng) |
 | Theo khu / Luân chuyển | Thủ kho, Quản lý, Quản trị | **Phân nhân viên phụ trách khu** (có hiệu lực ngay); thao tác thay cho khu (bán, nhận, chuyển, trả), chuyển hàng giữa các khu |
 | Mượn – trả | Thủ kho, Quản lý, Quản trị | Mượn hàng / Trả hàng mượn / Cho mượn / Nhận trả với **chi nhánh khác**; tab **Công nợ hàng** cho biết từng chi nhánh còn nợ mình hay mình còn nợ họ bao nhiêu |
@@ -29,6 +29,12 @@ Quy tắc kiểm tra trong Rust (không chỉ ở giao diện): quyền của t�
 Giao diện dùng lại đúng bộ CSS của bản demo (menu tối, phiếu vàng "Phiếu đang lập", bàn phím số, ô sản phẩm tìm không dấu), co giãn từ màn hình điện thoại đến máy tính.
 
 **Khác với bản demo (cố ý):** không có nút "đăng nhập nhanh" bằng tài khoản mẫu và không có "Đặt lại dữ liệu mẫu" (không an toàn cho dữ liệu thật). Lần đầu chạy phải tạo tài khoản quản trị. Dữ liệu mẫu nạp từ **Hệ thống → Dữ liệu → Nạp dữ liệu mẫu** (chỉ khi chưa có sản phẩm/nhân viên): tạo các tài khoản `nv01`, `nv02`, `nv03`, `thukho`, `quanly` với mật khẩu tạm `kho12345`, **bắt buộc đổi ở lần đăng nhập đầu**.
+
+**Phạt nhập hàng không báo (v0.6):** khi trả về kho tổng, nhân viên chọn được cả món đang “Hết” tại khu (quên báo nhập). Phiếu hiện cảnh báo đỏ; khi bấm trả, phần trả vượt tồn được tự lập **phiếu Xuất sang khu bổ sung** (ghi chú “Nhập không báo”), rồi mới ghi phiếu trả, và **khu** (không phải cá nhân) bị ghi một khoản **phạt 10.000 đ cho mỗi lần trả** như vậy vào Khu đền hàng (nhãn “Phạt”). Theo khu và Khu của tôi hiện khung đỏ và đánh dấu ⚠ khu bị phạt cho tới khi tick “Đã đóng tiền”. Mức phạt cố định 10.000 đ, chưa chỉnh trong cài đặt.
+
+**Khôi phục bản sao lưu cũ (v0.6):** file `.wmsbak` của bất kỳ phiên bản nào khôi phục được vào bản mới: ứng dụng xoá toàn bộ bảng của ứng dụng rồi nạp file trong **một giao dịch** (lỗi giữa chừng thì không đổi gì), sau đó chạy migration để nâng dữ liệu cũ lên cấu trúc hiện tại (số liệu tồn, ca, phân khu, đền hàng tự đồng bộ như khi nâng cấp bình thường).
+
+**Nâng cấp từ v0.5:** dữ liệu được giữ nguyên; thêm cột đánh dấu khoản phạt trong đền hàng.
 
 **Nâng cấp từ v0.4:** dữ liệu được giữ nguyên. Các ca theo khu cũ còn mở được đóng lại (hàng vẫn ở khu); từ đây Quản trị/Thủ kho mở ca kho bằng tay. Quản trị có thêm quyền "Xoá danh mục"; các vai trò khác giữ quyền như cũ cho tới khi bạn chỉnh trong Phân quyền.
 
@@ -125,8 +131,7 @@ wms-cli integrity --config $cfg          # đối chiếu sổ kho với tồn
 (`wms-cli.exe` được build cùng CI; hoặc `cargo build --release -p wms-core --bin wms-cli`.)
 
 - **Không kết nối được DB**: `services.msc` → `WMS-PostgreSQL` → Start. Nếu không được, bấm **Sửa cài đặt cơ sở dữ liệu** trên màn hình lỗi (giữ nguyên dữ liệu). Nhật ký PostgreSQL: `pgdata\log`, nhật ký cài đặt: `logs\setup-postgres.log`.
-- **Khôi phục**: trong ứng dụng, **Hệ thống → Sao lưu → Khôi phục** (gõ `RESTORE` để xác nhận). Ứng dụng tự tạo bản sao lưu an toàn trước, khôi phục trong một giao dịch, rồi chạy migration. Khôi phục thủ công:
-  `pg_restore -h 127.0.0.1 -p <port> -U wms_app -d wms --clean --if-exists --single-transaction --no-owner file.wmsbak`
+- **Khôi phục**: trong ứng dụng, **Hệ thống → Sao lưu → Khôi phục** (gõ `RESTORE` để xác nhận). Ứng dụng tự tạo bản sao lưu an toàn trước, xoá các bảng của ứng dụng và nạp file trong một giao dịch, rồi chạy migration; file của phiên bản cũ hơn cũng khôi phục được. Nên khôi phục trong ứng dụng; `pg_restore --clean` thủ công không khôi phục được file cũ vào cơ sở dữ liệu đã nâng cấp.
 - **Chuyển máy**: sao lưu ở máy cũ → cài ứng dụng ở máy mới → thiết lập tài khoản tạm → khôi phục.
 
 ## Giới hạn hiện tại (chưa làm)

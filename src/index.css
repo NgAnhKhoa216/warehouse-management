@@ -283,3 +283,9 @@ h1{font-size:1.35rem}
 .perm-group .check{min-height:36px}
 .perm-group .check input{width:18px;height:18px}
 .btn.neg{color:var(--mat)}
+.penalty{background:color-mix(in srgb,var(--mat) 10%,var(--surface));border:2px solid var(--mat);border-radius:var(--r-md);padding:12px 16px;display:flex;flex-direction:column;gap:10px;color:var(--ink)}
+.penalty h2{margin:0;font-size:1.05rem;color:var(--mat)}
+.penalty p{margin:2px 0 0;font-size:.9rem}
+.penalty ul{margin:4px 0 0;padding-left:18px;font-size:.85rem;color:var(--ink-2)}
+.penalty-note{background:color-mix(in srgb,var(--mat) 10%,transparent);border-left:3px solid var(--mat);padding:6px 8px;border-radius:var(--r-sm)}
+.tag-phat{display:inline-block;margin-right:6px;padding:0 6px;border-radius:999px;background:var(--mat);color:#fff;font-size:.75rem;vertical-align:middle}

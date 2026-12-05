@@ -103,6 +103,10 @@ pub struct VoucherInput {
     pub items: Vec<ItemInput>,
     #[serde(default)]
     pub request_id: Option<Uuid>,
+    /// Return to the central warehouse of goods the area took without a voucher: the missing
+    /// receipt is booked first and the area is fined (see `post`).
+    #[serde(default)]
+    pub nhap_khong_bao: bool,
     /// Back-dating, only honoured for internal vouchers without a shift (sample data).
     #[serde(skip)]
     pub ngay: Option<NaiveDate>,
@@ -394,11 +398,74 @@ async fn next_no(conn: &mut PgConnection, prefix: &str, ngay: NaiveDate) -> AppR
     Ok(format!("{prefix}-{day}-{n:06}"))
 }
 
+/// Fine for one return of goods the area received without a voucher (per case, owed by the area).
+pub const PHAT_NHAP_KHONG_BAO: i64 = 10_000;
+
 pub async fn post(pool: &PgPool, user: &CurrentUser, v: VoucherInput) -> AppResult<Value> {
     let mut tx = pool.begin().await?;
+    let phat = match (v.nhap_khong_bao && v.loai_phieu == "TRA_VE_KHO_TONG", v.tu_vi_tri, v.den_vi_tri) {
+        (true, Some(khu), Some(kho)) => unreported_receipt(&mut tx, user, &v, khu, kho).await?,
+        _ => None,
+    };
     let r = post_tx(&mut tx, user, &v, false).await?;
+    if let Some((supplement, fine)) = &phat {
+        sqlx::query("INSERT INTO compensations (location_id, ngay, noi_dung, so_tien, phat) VALUES ($1, $2, $3, $4, true)")
+            .bind(v.tu_vi_tri)
+            .bind(r.ngay)
+            .bind(format!("Phạt nhập hàng không báo ({}, bổ sung {}): {fine}", r.so_phieu, supplement.so_phieu))
+            .bind(Decimal::from(PHAT_NHAP_KHONG_BAO))
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
-    Ok(r.json())
+    let mut out = r.json();
+    if let Some((supplement, fine)) = phat {
+        out["phat"] = json!({"so_tien": PHAT_NHAP_KHONG_BAO, "phieu_bo_sung": supplement.so_phieu, "hang": fine});
+    }
+    Ok(out)
+}
+
+/// Books the receipt the area never reported (kho tổng -> khu) for whatever the return exceeds
+/// the area's stock by. `None` when nothing exceeds it, or the request was already posted.
+async fn unreported_receipt(conn: &mut PgConnection, user: &CurrentUser, v: &VoucherInput, khu: i64, kho: i64) -> AppResult<Option<(Posted, String)>> {
+    if let Some(rid) = v.request_id {
+        let done: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM vouchers WHERE request_id = $1)").bind(rid).fetch_one(&mut *conn).await?;
+        if done {
+            return Ok(None);
+        }
+    }
+    let mut want: BTreeMap<i64, Decimal> = BTreeMap::new();
+    for it in &v.items {
+        *want.entry(it.product_id).or_default() += parse_qty(&it.so_luong)?;
+    }
+    let bal = balances_at(conn, khu).await?;
+    let mut items = Vec::new();
+    let mut what = Vec::new();
+    for (&p, &q) in &want {
+        let missing = q - bal.get(&p).copied().unwrap_or_default();
+        if q > Decimal::ZERO && missing > Decimal::ZERO {
+            let ten: String = sqlx::query_scalar("SELECT ten_hang FROM products WHERE id = $1").bind(p).fetch_optional(&mut *conn).await?.unwrap_or_default();
+            what.push(format!("{ten} × {}", missing.normalize()));
+            items.push(ItemInput { product_id: p, so_luong: num(missing) });
+        }
+    }
+    if items.is_empty() {
+        return Ok(None);
+    }
+    let input = VoucherInput {
+        loai_phieu: "XUAT_KHO_TONG_SANG_KHU".into(),
+        tu_vi_tri: Some(kho),
+        den_vi_tri: Some(khu),
+        employee_id: None,
+        shift_id: None,
+        ghi_chu: Some("Nhập không báo (bổ sung khi trả hàng)".into()),
+        items,
+        request_id: None,
+        nhap_khong_bao: false,
+        ngay: None,
+    };
+    let posted = post_tx(conn, user, &input, true).await?;
+    Ok(Some((posted, what.join(", "))))
 }
 
 // ==================================================================== shifts
@@ -592,6 +659,7 @@ async fn settle_counts(
             ghi_chu: Some(note),
             items,
             request_id: None,
+            nhap_khong_bao: false,
             ngay: None,
         };
         posted.push(post_tx(conn, user, &v, true).await?);
@@ -671,6 +739,7 @@ pub async fn return_area_tx(tx: &mut PgConnection, user: &CurrentUser, khu_id: i
             ghi_chu: Some("Trả hàng tồn cuối ngày".into()),
             items: back,
             request_id: None,
+            nhap_khong_bao: false,
             ngay: None,
         };
         posted.push(post_tx(&mut *tx, user, &v, true).await?);
@@ -719,7 +788,7 @@ pub async fn stock_count(pool: &PgPool, user: &CurrentUser, req: StockCount) -> 
 pub async fn compensation_list(pool: &PgPool, da_dong: bool) -> AppResult<Value> {
     Ok(sqlx::query_scalar(
         "SELECT COALESCE(json_agg(t ORDER BY t.khu_ten NULLS LAST, t.ten_nv, t.ngay DESC, t.id), '[]') FROM (
-           SELECT c.id, c.employee_id, c.location_id, c.ngay, c.product_id, c.so_luong, c.so_tien, c.noi_dung, c.da_dong, c.dong_luc,
+           SELECT c.id, c.employee_id, c.location_id, c.ngay, c.product_id, c.so_luong, c.so_tien, c.noi_dung, c.da_dong, c.dong_luc, c.phat,
                   c.created_at AS thoi_gian_tao, e.ma_nv, e.ten AS ten_nv, k.ten AS khu_ten, p.ten_hang, p.don_vi_tinh,
                   v.so_phieu, l.ten AS location_ten,
                   -- who worked in that area that day, so the manager knows whom to collect from
@@ -742,6 +811,27 @@ pub async fn compensation_list(pool: &PgPool, da_dong: bool) -> AppResult<Value>
            WHERE c.da_dong = $1) t",
     )
     .bind(da_dong)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Unpaid fines per area, for the red warning that stays until each one is marked paid.
+/// Staff without `denhang` see only the area they are assigned to.
+pub async fn penalties(pool: &PgPool, user: &CurrentUser) -> AppResult<Value> {
+    let own: Option<i64> = match (user.has("denhang"), user.employee_id) {
+        (true, _) => None,
+        (false, Some(e)) => Some(sqlx::query_scalar("SELECT khu_id FROM employees WHERE id = $1").bind(e).fetch_optional(pool).await?.flatten().unwrap_or(-1)),
+        (false, None) => Some(-1),
+    };
+    Ok(sqlx::query_scalar(
+        "SELECT COALESCE(json_agg(t ORDER BY t.khu_ten), '[]') FROM (
+           SELECT c.location_id, l.ten AS khu_ten, count(*) AS so_lan, sum(COALESCE(c.so_tien, 0)) AS so_tien,
+                  json_agg(json_build_object('id', c.id, 'ngay', c.ngay, 'noi_dung', c.noi_dung, 'so_tien', c.so_tien) ORDER BY c.id) AS khoan
+           FROM compensations c JOIN locations l ON l.id = c.location_id
+           WHERE c.phat AND NOT c.da_dong AND ($1::bigint IS NULL OR c.location_id = $1)
+           GROUP BY c.location_id, l.ten) t",
+    )
+    .bind(own)
     .fetch_one(pool)
     .await?)
 }

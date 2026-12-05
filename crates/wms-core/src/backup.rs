@@ -111,22 +111,64 @@ pub async fn backup_cmd(pool: &PgPool, cfg: &DbConfig, user: &CurrentUser, targe
     Ok(info)
 }
 
+// Removes every table, view, function and type of the app in schema `public`, so a dump made by any
+// older (or newer) version restores cleanly; `pg_restore --clean` alone cannot drop objects the dump
+// does not know about (tables added by later versions keep foreign keys on the old ones).
+const WIPE_SQL: &str = r#"
+DO $wipe$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm') AND pg_has_role(c.relowner, 'USAGE') LOOP
+    EXECUTE format('DROP %s IF EXISTS public.%I CASCADE',
+                   CASE r.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' ELSE 'TABLE' END, r.relname);
+  END LOOP;
+  FOR r IN SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relkind = 'S' AND pg_has_role(c.relowner, 'USAGE') LOOP
+    EXECUTE format('DROP SEQUENCE IF EXISTS public.%I CASCADE', r.relname);
+  END LOOP;
+  FOR r IN SELECT p.oid::regprocedure AS sig FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+           WHERE n.nspname = 'public' AND pg_has_role(p.proowner, 'USAGE') LOOP
+    EXECUTE format('DROP ROUTINE IF EXISTS %s CASCADE', r.sig);
+  END LOOP;
+  FOR r IN SELECT t.typname FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+           WHERE n.nspname = 'public' AND t.typtype IN ('e', 'd') AND pg_has_role(t.typowner, 'USAGE') LOOP
+    EXECUTE format('DROP TYPE IF EXISTS public.%I CASCADE', r.typname);
+  END LOOP;
+END
+$wipe$;
+"#;
+
 /// Restores a dump over the current database: validates the file, takes a safety backup
-/// next to it, then runs `pg_restore --clean` in a single transaction (all-or-nothing).
-/// Caller must run migrations afterwards.
+/// next to it, then wipes the app's objects and loads the dump in a single transaction
+/// (all-or-nothing), whatever version made the dump. Caller must run migrations afterwards,
+/// which upgrade the data of an older version.
 pub async fn restore(pool: &PgPool, cfg: &DbConfig, user: &CurrentUser, file: &Path, safety_dir: &Path) -> AppResult<String> {
     validate(cfg, file).await?;
+    tokio::fs::create_dir_all(safety_dir).await?;
     let safety = safety_dir.join(default_file_name("pre-restore"));
     let safety_info = backup(cfg, &safety).await?;
     audit::log_pool(pool, Some(user.id), "RESTORE_START", "database", None, json!({"file": file.display().to_string(), "safety_backup": safety_info.path})).await?;
+    let not_changed = |e: AppError| AppError::Internal(format!("{e}. The database was NOT changed. A safety backup is at {}", safety_info.path));
+    let script = safety.with_extension("sql");
+    let wipe = safety.with_extension("wipe.sql");
     let mut c = command(cfg, "pg_restore");
-    c.arg("--clean").arg("--if-exists").arg("--no-owner").arg("--no-privileges").arg("--single-transaction").arg("--exit-on-error")
-        .arg("--dbname").arg(&cfg.database).arg(file);
-    run(c, "pg_restore").await.map_err(|e| {
-        AppError::Internal(format!("{e}. The database was NOT changed. A safety backup is at {}", safety_info.path))
-    })?;
-    // the audit row of a restore lives in the restored data from now on
-    audit::log_pool(pool, Some(user.id), "RESTORE", "database", None, json!({"file": file.display().to_string(), "safety_backup": safety_info.path})).await?;
+    c.arg("--no-owner").arg("--no-privileges").arg("--file").arg(&script).arg(file);
+    let loaded = async {
+        run(c, "pg_restore").await?;
+        tokio::fs::write(&wipe, WIPE_SQL).await?;
+        let mut p = command(cfg, "psql");
+        p.arg("--no-psqlrc").arg("--quiet").arg("--single-transaction").arg("--set=ON_ERROR_STOP=1")
+            .arg("--file").arg(&wipe).arg("--file").arg(&script);
+        run(p, "psql").await
+    }
+    .await;
+    let _ = tokio::fs::remove_file(&script).await;
+    let _ = tokio::fs::remove_file(&wipe).await;
+    loaded.map_err(not_changed)?;
+    // the audit row of a restore lives in the restored data from now on; an older backup may not have this user
+    let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)").bind(user.id).fetch_one(pool).await?;
+    audit::log_pool(pool, known.then_some(user.id), "RESTORE", "database", None, json!({"file": file.display().to_string(), "safety_backup": safety_info.path})).await?;
     Ok(safety_info.path)
 }
 
