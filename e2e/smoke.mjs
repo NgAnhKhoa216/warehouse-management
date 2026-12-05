@@ -249,6 +249,10 @@ try {
   await page.getByRole("tab", { name: "Khu đền hàng" }).click();
   await page.locator(".dh-group").filter({ hasText: "Lầu 1 - Khu B" }).waitFor();
   await shot("admin-khudenhang");
+  const muc = page.getByRole("textbox", { name: "Mức phạt nhập hàng không báo" });
+  await muc.fill("20000");
+  await muc.press("Enter");
+  await toast(/Mức phạt nhập hàng không báo: 20\.000 đ/);
 
   step("admin: return goods the area took without reporting, the area is fined until paid");
   await nav("Theo khu");
@@ -257,9 +261,9 @@ try {
   await pick("Pepsi", 3);
   await slip().getByText(/khu đã nhập hàng mà không báo/).waitFor();
   await slip().getByRole("button", { name: /Trả về kho tổng/ }).click();
-  await toast(/Khu bị phạt 10\.000 đ vì nhập hàng không báo/);
+  await toast(/Khu bị phạt 20\.000 đ vì nhập hàng không báo/);
   await page.getByRole("button", { name: /Quay lại|←/ }).first().click();
-  await page.locator(".penalty").getByText(/Lầu 1 - Khu B: phạt 10\.000 đ chưa đóng/).waitFor();
+  await page.locator(".penalty").getByText(/Lầu 1 - Khu B: phạt 20\.000 đ chưa đóng/).waitFor();
   await page.getByRole("radio", { name: /⚠ Lầu 1 - Khu B · bị phạt/ }).waitFor();
   await shot("admin-phat-khu");
   await nav("Kho tổng");

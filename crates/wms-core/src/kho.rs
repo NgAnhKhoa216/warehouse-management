@@ -398,9 +398,6 @@ async fn next_no(conn: &mut PgConnection, prefix: &str, ngay: NaiveDate) -> AppR
     Ok(format!("{prefix}-{day}-{n:06}"))
 }
 
-/// Fine for one return of goods the area received without a voucher (per case, owed by the area).
-pub const PHAT_NHAP_KHONG_BAO: i64 = 10_000;
-
 pub async fn post(pool: &PgPool, user: &CurrentUser, v: VoucherInput) -> AppResult<Value> {
     let mut tx = pool.begin().await?;
     let phat = match (v.nhap_khong_bao && v.loai_phieu == "TRA_VE_KHO_TONG", v.tu_vi_tri, v.den_vi_tri) {
@@ -408,19 +405,21 @@ pub async fn post(pool: &PgPool, user: &CurrentUser, v: VoucherInput) -> AppResu
         _ => None,
     };
     let r = post_tx(&mut tx, user, &v, false).await?;
-    if let Some((supplement, fine)) = &phat {
+    // fine per case (one return), owed by the area; the amount is set in Khu đền hàng, 0 = no fine
+    let amount = crate::settings::get::<crate::settings::Phat>(&mut *tx, "phat").await?.nhap_khong_bao.max(0);
+    if let Some((supplement, fine)) = phat.as_ref().filter(|_| amount > 0) {
         sqlx::query("INSERT INTO compensations (location_id, ngay, noi_dung, so_tien, phat) VALUES ($1, $2, $3, $4, true)")
             .bind(v.tu_vi_tri)
             .bind(r.ngay)
             .bind(format!("Phạt nhập hàng không báo ({}, bổ sung {}): {fine}", r.so_phieu, supplement.so_phieu))
-            .bind(Decimal::from(PHAT_NHAP_KHONG_BAO))
+            .bind(Decimal::from(amount))
             .execute(&mut *tx)
             .await?;
     }
     tx.commit().await?;
     let mut out = r.json();
     if let Some((supplement, fine)) = phat {
-        out["phat"] = json!({"so_tien": PHAT_NHAP_KHONG_BAO, "phieu_bo_sung": supplement.so_phieu, "hang": fine});
+        out["phat"] = json!({"so_tien": amount, "phieu_bo_sung": supplement.so_phieu, "hang": fine});
     }
     Ok(out)
 }
@@ -813,6 +812,15 @@ pub async fn compensation_list(pool: &PgPool, da_dong: bool) -> AppResult<Value>
     .bind(da_dong)
     .fetch_one(pool)
     .await?)
+}
+
+/// Sets the fine for returning unreported goods (VND per case; 0 turns it off).
+pub async fn set_penalty_amount(pool: &PgPool, user: &CurrentUser, so_tien: &Value) -> AppResult<Value> {
+    let d = money(so_tien)?.ok_or_else(|| validation("Nhập mức phạt (0 = không phạt)"))?;
+    let amount = i64::try_from(d).map_err(|_| validation("Mức phạt quá lớn"))?;
+    crate::settings::update(pool, "phat", &json!({"nhap_khong_bao": amount})).await?;
+    crate::audit::log_pool(pool, Some(user.id), "UPDATE", "setting", Some("phat".into()), json!({"nhap_khong_bao": amount})).await?;
+    Ok(json!({"nhap_khong_bao": amount}))
 }
 
 /// Unpaid fines per area, for the red warning that stays until each one is marked paid.

@@ -281,6 +281,17 @@ function DenHang() {
   const [status, setStatus] = useState<"cho" | "da">("cho");
   const [adding, setAdding] = useState(false);
   const list = useLoad(() => rows("denhang.list", { da_dong: status === "da" }), [status]);
+  const settings = useLoad(() => call<Row>("settings.get"), []);
+  const mucPhat = settings.data ? Number(settings.data.phat?.nhap_khong_bao ?? 10000) : null;
+  const saveMucPhat = async (v: number | null) => {
+    try {
+      const r = await call<Row>("denhang.muc_phat", { so_tien: v ?? 0 });
+      toast(r.nhap_khong_bao > 0 ? `Mức phạt nhập hàng không báo: ${money(r.nhap_khong_bao)} mỗi lần` : "Đã tắt phạt nhập hàng không báo");
+      settings.reload();
+    } catch (e) {
+      toastError(e);
+    }
+  };
   const [items, setItems] = useState<Row[]>([]);
   useEffect(() => { if (list.data) setItems(list.data); }, [list.data]);
   const groups = useMemo(() => {
@@ -315,6 +326,10 @@ function DenHang() {
       <div className="dh-top">
         <Chips label="Trạng thái" value={status} onChange={setStatus} options={[{ value: "cho", label: "Chưa đóng tiền" }, { value: "da", label: "Đã đóng" }]} />
         <button className="btn btn-primary" onClick={() => setAdding(true)}>Thêm khoản đền</button>
+      </div>
+      <div className="dh-phat">
+        <span>Mức phạt khi khu trả hàng nhập không báo (mỗi lần, 0 = không phạt)</span>
+        <MoneyInput value={mucPhat} disabled={mucPhat == null} onSave={saveMucPhat} label="Mức phạt nhập hàng không báo" />
       </div>
       {status === "cho" && items.length > 0 && (
         <p className="dh-total">Còn phải thu <b>{money(total)}</b> từ {groups.length} khu/nhân viên{groups.some((g) => g.thieuGia) && <span className="muted"> · có khoản chưa nhập tiền</span>}</p>
@@ -359,12 +374,12 @@ function DenHang() {
 
 const grouped = (digits: string) => (digits ? Number(digits).toLocaleString("vi-VN") : "");
 
-function MoneyInput({ value, onSave, disabled }: { value: number | null; onSave: (v: number | null) => void; disabled: boolean }) {
+function MoneyInput({ value, onSave, disabled, label = "Số tiền đền" }: { value: number | null; onSave: (v: number | null) => void; disabled: boolean; label?: string }) {
   const [v, setV] = useState(value == null ? "" : grouped(String(value)));
   useEffect(() => setV(value == null ? "" : grouped(String(value))), [value]);
   return (
     <label className="dh-money">
-      <input className="input" inputMode="numeric" placeholder="Nhập số tiền" value={v} disabled={disabled} aria-label="Số tiền đền"
+      <input className="input" inputMode="numeric" placeholder="Nhập số tiền" value={v} disabled={disabled} aria-label={label}
         onChange={(e) => setV(grouped(e.target.value.replace(/\D/g, "")))}
         onBlur={() => {
           const d = v.replace(/\D/g, "");

@@ -592,6 +592,7 @@ async fn returning_unreported_goods_books_the_receipt_and_fines_the_area(pool: P
     let ctx = ctx_for(&pool).await;
     let s = shop(&ctx).await;
     rpc(&ctx, "khu.nhan_vien", json!({"khu_id": s.khu_a, "employee_ids": [s.nv1]})).await;
+    rpc(&ctx, "denhang.muc_phat", json!({"so_tien": 25000})).await;
     login(&ctx, "nvan", "Moi12345").await;
     rpc(&ctx, "kho.post", json!({"loai_phieu": "XUAT_KHO_TONG_SANG_KHU", "tu_vi_tri": s.kho, "den_vi_tri": s.khu_a, "items": [{"product_id": s.nuoc, "so_luong": 2}]})).await;
     let ret = |rid: Uuid, flag: bool| json!({"loai_phieu": "TRA_VE_KHO_TONG", "tu_vi_tri": s.khu_a, "den_vi_tri": s.kho, "request_id": rid, "nhap_khong_bao": flag,
@@ -602,14 +603,14 @@ async fn returning_unreported_goods_books_the_receipt_and_fines_the_area(pool: P
 
     let rid = Uuid::new_v4();
     let r = rpc(&ctx, "kho.post", ret(rid, true)).await;
-    assert_eq!(r["phat"]["so_tien"], 10000, "{r}");
+    assert_eq!(r["phat"]["so_tien"], 25000, "{r}");
     assert!(r["phat"]["hang"].as_str().unwrap().contains("Nước suối × 3"), "{r}");
     // a retry of the same request posts nothing more
     rpc(&ctx, "kho.post", ret(rid, true)).await;
     assert_eq!((bal(&pool, s.nuoc, s.khu_a).await, bal(&pool, s.banh, s.khu_a).await), (0.0, 0.0));
     assert_eq!((bal(&pool, s.nuoc, s.kho).await, bal(&pool, s.banh, s.kho).await), (100.0, 100.0));
     let phat = rpc(&ctx, "denhang.phat", json!({})).await;
-    assert_eq!((phat[0]["location_id"].as_i64(), phat[0]["so_lan"].as_i64(), phat[0]["so_tien"].as_f64()), (Some(s.khu_a), Some(1), Some(10000.0)), "{phat}");
+    assert_eq!((phat[0]["location_id"].as_i64(), phat[0]["so_lan"].as_i64(), phat[0]["so_tien"].as_f64()), (Some(s.khu_a), Some(1), Some(25000.0)), "{phat}");
     // another area's staff do not see it
     login(&ctx, "admin", "Admin1234").await;
     rpc(&ctx, "khu.nhan_vien", json!({"khu_id": s.khu_b, "employee_ids": [s.nv2]})).await;
@@ -622,6 +623,11 @@ async fn returning_unreported_goods_books_the_receipt_and_fines_the_area(pool: P
     let fine = list.as_array().unwrap().iter().find(|c| c["phat"] == true).unwrap().clone();
     assert_eq!((fine["location_id"].as_i64(), fine["employee_id"].is_null()), (Some(s.khu_a), true));
     rpc(&ctx, "denhang.update", json!({"id": fine["id"], "da_dong": true})).await;
+    assert!(rpc(&ctx, "denhang.phat", json!({})).await.as_array().unwrap().is_empty());
+    // 0 turns the fine off; the missing receipt is still booked
+    rpc(&ctx, "denhang.muc_phat", json!({"so_tien": 0})).await;
+    let r = rpc(&ctx, "kho.post", ret(Uuid::new_v4(), true)).await;
+    assert_eq!(r["phat"]["so_tien"], 0, "{r}");
     assert!(rpc(&ctx, "denhang.phat", json!({})).await.as_array().unwrap().is_empty());
     assert_integrity(&ctx).await;
 }

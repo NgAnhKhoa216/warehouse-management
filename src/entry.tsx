@@ -80,7 +80,7 @@ export function QuickEntry({ tone, sourceId, limited = true, overAllowed = false
       const r = await onSubmit(lines, note.trim(), requestId.current);
       requestId.current = crypto.randomUUID();
       toast(`${doneLabel} ${lines.length} mặt hàng${r?.so_phieu ? ` · ${r.so_phieu}` : ""}`);
-      if (r?.phat) toast(`Khu bị phạt ${money(r.phat.so_tien)} vì nhập hàng không báo (${r.phat.hang}). Đã tự lập phiếu bổ sung ${r.phat.phieu_bo_sung}.`, "err");
+      if (r?.phat) toast(`${r.phat.so_tien > 0 ? `Khu bị phạt ${money(r.phat.so_tien)} vì nhập hàng không báo` : "Nhập hàng không báo"} (${r.phat.hang}). Đã tự lập phiếu bổ sung ${r.phat.phieu_bo_sung}.`, "err");
       setLines([]);
       setNote("");
       setSlipOpen(false);
@@ -211,6 +211,9 @@ export function AreaMode({ khu, mode, onBack }: { khu: Location; mode: string; o
   const kho = khoTong(locations);
   const [dest, setDest] = useState<number | null>(null);
   const limited = !khu.cho_phep_ton_am;
+  const settings = useLoad(() => call<Row>("settings.get"), []);
+  const PHAT = Number(settings.data?.phat?.nhap_khong_bao ?? 10000);
+  const fine = PHAT > 0 ? `khu bị phạt ${money(PHAT)}` : "khu được ghi nhận nhập không báo";
   const m = {
     ban: { sourceId: khu.id, limited, over: true, actionLabel: "Ghi bán", doneLabel: "Đã bán",
       submit: (items: Line[], note: string, rid: string) => post({ loai_phieu: "BAN_RA", tu_vi_tri: khu.id, items, ghi_chu: note }, rid) },
@@ -226,8 +229,8 @@ export function AreaMode({ khu, mode, onBack }: { khu: Location; mode: string; o
       ),
       submit: (items: Line[], note: string, rid: string) => post({ loai_phieu: "LUAN_CHUYEN", tu_vi_tri: khu.id, den_vi_tri: dest, items, ghi_chu: note }, rid) },
     tra: { sourceId: khu.id, limited: true, over: true, actionLabel: "Trả về kho tổng", doneLabel: "Đã trả",
-      overWarning: `Có món trả nhiều hơn tồn của khu: khu đã nhập hàng mà không báo. Khi trả, phần thiếu được tự lập phiếu nhập bổ sung và khu bị phạt ${money(PHAT)} (một lần cho phiếu này).`,
-      top: <p className="lead">Hàng trả sẽ cộng vào <b>{kho.ten}</b>. Dùng “Tất cả” trên bàn phím để trả hết một món. Quên báo nhập vẫn chọn món “Hết” để trả được, nhưng khu bị phạt {money(PHAT)}.</p>,
+      overWarning: `Có món trả nhiều hơn tồn của khu: khu đã nhập hàng mà không báo. Khi trả, phần thiếu được tự lập phiếu nhập bổ sung${PHAT > 0 ? ` và khu bị phạt ${money(PHAT)} (một lần cho phiếu này)` : ""}.`,
+      top: <p className="lead">Hàng trả sẽ cộng vào <b>{kho.ten}</b>. Dùng “Tất cả” trên bàn phím để trả hết một món. Quên báo nhập vẫn chọn món “Hết” để trả được, nhưng {fine}.</p>,
       submit: (items: Line[], note: string, rid: string) => post({ loai_phieu: "TRA_VE_KHO_TONG", tu_vi_tri: khu.id, den_vi_tri: kho.id, items, ghi_chu: note || "Trả hàng về kho tổng", nhap_khong_bao: true }, rid) },
   }[mode] as { sourceId: number; limited: boolean; over?: boolean; overWarning?: string; actionLabel: string; doneLabel: string; blocked?: string | null; top?: React.ReactNode; submit: (i: Line[], n: string, r: string) => Promise<Row> };
   const a = ACTIONS[mode];
@@ -239,9 +242,6 @@ export function AreaMode({ khu, mode, onBack }: { khu: Location; mode: string; o
     </div>
   );
 }
-
-/** Fine per case of goods returned that the area received without reporting (matches the backend). */
-export const PHAT = 10000;
 
 export type Penalty = { location_id: number; khu_ten: string; so_lan: number; so_tien: number; khoan: { id: number; ngay: string; noi_dung: string; so_tien: number | null }[] };
 
