@@ -540,8 +540,20 @@ pub async fn close_shift(pool: &PgPool, user: &CurrentUser, shift_id: i64) -> Ap
     if s.da_chot {
         return Err(AppError::Conflict("Ca này đã được kết".into()));
     }
+    // reset for the next shift: goods left in the areas go back to kho tổng as they stand (negative
+    // stock is adjusted to 0) and no one stays assigned; kho tổng stock and unpaid đền hàng are kept
+    let areas: Vec<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT l.id FROM locations l JOIN stock_balances b ON b.location_id = l.id
+         WHERE l.loai = 'KHU_LAU' AND l.dang_hoat_dong AND b.so_luong <> 0 ORDER BY l.id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for &khu in &areas {
+        return_area_tx(&mut tx, user, khu, &[]).await?;
+    }
+    sqlx::query("UPDATE employees SET khu_id = NULL WHERE khu_id IS NOT NULL").execute(&mut *tx).await?;
     sqlx::query("UPDATE shifts SET da_chot = true, ket_thuc = now(), closed_by = $2 WHERE id = $1").bind(s.id).bind(user.id).execute(&mut *tx).await?;
-    crate::audit::log(&mut tx, Some(user.id), "CLOSE_SHIFT", "shift", Some(s.id.to_string()), json!({})).await?;
+    crate::audit::log(&mut tx, Some(user.id), "CLOSE_SHIFT", "shift", Some(s.id.to_string()), json!({"khu_tra_ve": areas})).await?;
     tx.commit().await?;
     Ok(json!({"ok": true}))
 }
@@ -790,6 +802,8 @@ pub async fn compensation_list(pool: &PgPool, da_dong: bool) -> AppResult<Value>
            SELECT c.id, c.employee_id, c.location_id, c.ngay, c.product_id, c.so_luong, c.so_tien, c.noi_dung, c.da_dong, c.dong_luc, c.phat,
                   c.created_at AS thoi_gian_tao, e.ma_nv, e.ten AS ten_nv, k.ten AS khu_ten, p.ten_hang, p.don_vi_tinh,
                   v.so_phieu, l.ten AS location_ten,
+                  (SELECT COALESCE(json_agg(json_build_object('id', x.id, 'ten', x.ten, 'ma_nv', x.ma_nv) ORDER BY x.ten), '[]')
+                   FROM employees x WHERE x.id = ANY(c.nhan_vien_ids)) AS nguoi_chiu,
                   -- who worked in that area that day, so the manager knows whom to collect from
                   -- (area staff with vouchers there that day, plus members of the old per-area shifts)
                   (SELECT string_agg(DISTINCT x.ten, ', ') FROM (

@@ -34,6 +34,10 @@ Giao diện dùng lại đúng bộ CSS của bản demo (menu tối, phiếu v�
 
 **Khôi phục bản sao lưu cũ (v0.6):** file `.wmsbak` của bất kỳ phiên bản nào khôi phục được vào bản mới: ứng dụng xoá toàn bộ bảng của ứng dụng rồi nạp file trong **một giao dịch** (lỗi giữa chừng thì không đổi gì), sau đó chạy migration để nâng dữ liệu cũ lên cấu trúc hiện tại (số liệu tồn, ca, phân khu, đền hàng tự đồng bộ như khi nâng cấp bình thường).
 
+**Chia tiền đền theo nhân viên (v0.6.2):** mỗi khoản đền/phạt của khu lưu lại các nhân viên đang được phân vào khu lúc ghi khoản đó; Khu đền hàng hiện tên từng người và số tiền chia đều (ví dụ khu đền 300.000 đ, 3 người trực → mỗi người 100.000 đ; tiền lẻ đồng dồn cho người đầu). Khoản ghi lúc khu chưa có ai được phân hiện “chưa chia”. Khoản đền có từ trước v0.6.2 được gán cho nhân viên đang phân khu lúc nâng cấp.
+
+**Kết ca đặt lại mọi thứ (v0.6.2)** trừ tồn kho tổng và tiền đền/phạt chưa đóng: hàng còn ở các khu tự trả về kho tổng theo số trên máy (tồn âm điều chỉnh về 0, không ghi thất thoát; muốn ghi thiếu thì Kiểm kê trước), và mọi nhân viên bị bỏ phân khu, ca sau phân lại trong Theo khu.
+
 **Nâng cấp từ v0.5:** dữ liệu được giữ nguyên; thêm cột đánh dấu khoản phạt trong đền hàng.
 
 **Nâng cấp từ v0.4:** dữ liệu được giữ nguyên. Các ca theo khu cũ còn mở được đóng lại (hàng vẫn ở khu); từ đây Quản trị/Thủ kho mở ca kho bằng tay. Quản trị có thêm quyền "Xoá danh mục"; các vai trò khác giữ quyền như cũ cho tới khi bạn chỉnh trong Phân quyền.

@@ -1,7 +1,7 @@
 // Day-to-day screens: Ca làm việc, Khu của tôi, Kho tổng (+ đền hàng), Theo khu, Luân chuyển, Kiểm kê, Điều chỉnh.
 import { useEffect, useMemo, useState } from "react";
 import { call } from "@/lib/api";
-import { fmt, money, norm, time, day, round3, today, weekday } from "@/lib/kho";
+import { fmt, money, norm, time, day, round3, splitMoney, today, weekday } from "@/lib/kho";
 import type { Location, Row } from "@/types";
 import { ActionGrid, AreaMode, CountList, LocationStock, ModeHead, PenaltyBanner, QuickEntry, countTotals, post, toCountRows } from "@/entry";
 import type { Penalty } from "@/entry";
@@ -67,8 +67,9 @@ export function CaLamViecPage() {
           <div className="confirm-body">
             <p>Ca {weekday(s.ngay)}, mở lúc {time(s.thoi_gian_bat_dau)}. Sau khi kết ca, phiếu của ca bị khoá.</p>
             {notBack.length > 0
-              ? <p className="warn">Các khu còn hàng chưa nhận về kho: {notBack.join(", ")}. Vào Kiểm kê để đếm và nhận hàng trước khi kết ca.</p>
+              ? <p className="warn">Các khu còn hàng: {notBack.join(", ")}. Kết ca sẽ tự nhận hết về kho tổng theo số trên máy (không ghi thất thoát). Muốn ghi thiếu hàng thì vào Kiểm kê đếm trước.</p>
               : <p className="ok-box">Các khu đã trả hết hàng về kho.</p>}
+            <p>Kết ca sẽ đặt lại toàn bộ: các khu về 0, bỏ phân khu của nhân viên. Chỉ giữ tồn kho tổng và các khoản đền/phạt chưa đóng.</p>
             <button className="btn btn-primary btn-xl" disabled={busy} onClick={() => run(() => call("ca.ket", { shift_id: s.id }), "Đã kết ca")}>{busy ? "Đang kết ca…" : "Kết ca"}</button>
           </div>
         )}
@@ -343,6 +344,7 @@ function DenHang() {
             <b className="dh-sum">{money(g.tien) || "0 đ"}</b>
             {status === "cho" && <button className="btn btn-ghost" onClick={() => payAll(g)}>Đóng tất cả</button>}
           </header>
+          {g.id.startsWith("khu-") && <AreaShare rows={g.rows} />}
           <ul className="dh-list">
             {g.rows.map((r) => (
               <li key={r.id} className="dh-row">
@@ -368,6 +370,28 @@ function DenHang() {
         </section>
       ))}
       <AddCompensation open={adding} onClose={() => setAdding(false)} onAdded={() => { setAdding(false); setStatus("cho"); list.reload(); }} />
+    </div>
+  );
+}
+
+/** An area's debts, each shared evenly by the staff assigned to the area when it was booked. */
+function AreaShare({ rows: list }: { rows: Row[] }) {
+  const per = new Map<number, { e: Row; tien: number }>();
+  let unshared = 0, noStaff = false;
+  for (const r of list) {
+    const staff: Row[] = r.nguoi_chiu ?? [];
+    if (!staff.length) { unshared += Number(r.so_tien || 0); noStaff = true; continue; }
+    splitMoney(Number(r.so_tien || 0), staff.length).forEach((t, i) => {
+      const x = per.get(staff[i].id) ?? { e: staff[i], tien: 0 };
+      x.tien += t;
+      per.set(staff[i].id, x);
+    });
+  }
+  return (
+    <div className="dh-share">
+      {per.size > 0 && <span className="muted">Chia đều cho nhân viên trực khu khi phát sinh khoản đền:</span>}
+      {per.size > 0 && <ul>{[...per.values()].map(({ e, tien }) => <li key={e.id}><b>{e.ten}</b> <span className="muted">{e.ma_nv}</span> · {money(tien)}</li>)}</ul>}
+      {noStaff && <span className="muted">{unshared > 0 ? `${money(unshared)} chưa chia` : "Có khoản chưa chia"}: lúc ghi khoản đền khu chưa có nhân viên được phân.</span>}
     </div>
   );
 }

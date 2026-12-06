@@ -25,6 +25,11 @@ export const ROLES: Record<string, string> = {
 /** Quantity, Vietnamese grouping, up to 3 decimals. */
 export const fmt = (n: unknown) => (n == null ? "–" : Number(n).toLocaleString("vi-VN", { maximumFractionDigits: 3 }));
 export const money = (n: unknown) => (n == null ? "" : `${Number(n).toLocaleString("vi-VN")} đ`);
+/** Splits a VND amount evenly between n people in whole đồng; the first ones take the leftover đồng. */
+export const splitMoney = (total: number, n: number) => {
+  const base = Math.floor(total / n), extra = total - base * n;
+  return Array.from({ length: n }, (_, i) => base + (i < extra ? 1 : 0));
+};
 export const time = (t: string) => new Date(t).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
 export const dateTime = (t?: string | null) => (t ? new Date(t).toLocaleString("vi-VN") : "");
 export const day = (d: string) => new Date(d + "T00:00:00").toLocaleDateString("vi-VN");

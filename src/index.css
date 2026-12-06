@@ -290,3 +290,5 @@ h1{font-size:1.35rem}
 .penalty-note{background:color-mix(in srgb,var(--mat) 10%,transparent);border-left:3px solid var(--mat);padding:6px 8px;border-radius:var(--r-sm)}
 .tag-phat{display:inline-block;margin-right:6px;padding:0 6px;border-radius:999px;background:var(--mat);color:#fff;font-size:.75rem;vertical-align:middle}
 .dh-phat{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:.9rem;color:var(--ink-2)}
+.dh-share{display:flex;flex-direction:column;gap:4px;font-size:.9rem;padding:8px 10px;background:var(--bg);border-radius:var(--r-sm)}
+.dh-share ul{margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:4px 16px}

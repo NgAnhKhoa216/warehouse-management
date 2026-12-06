@@ -147,7 +147,7 @@ try {
   await page.getByRole("button", { name: "Xong" }).click();
   await nav("Ca làm việc");
   await page.locator(".shift-banner").getByRole("button", { name: "Kết ca" }).click();
-  await page.locator(".sheet").getByText(/Các khu còn hàng chưa nhận về kho: .*Lầu 1 - Khu B/).waitFor();
+  await page.locator(".sheet").getByText(/Các khu còn hàng: .*Lầu 1 - Khu B.*Kết ca sẽ tự nhận hết về kho tổng/).waitFor();
   await shot("thukho-ketca");
   await page.locator(".sheet").getByRole("button", { name: "Kết ca", exact: true }).click();
   await toast(/Đã kết ca/);
@@ -167,7 +167,8 @@ try {
   step("admin: adjustment needs a reason, stock count, catalog, backup");
   await login("admin", "Admin1234");
   await nav("Điều chỉnh");
-  await page.getByRole("radio", { name: "Lầu 3 - Cafe" }).click();
+  // closing the shift emptied the areas, so adjust kho tổng
+  await page.getByRole("radio", { name: /Kho tổng/ }).first().click();
   await pick("Sting", 1);
   await slip().getByRole("button", { name: /Ghi điều chỉnh/ }).click();
   await toast(/Vui lòng ghi lý do/);
@@ -230,6 +231,13 @@ try {
   await shot("admin-theokhu-ca");
 
   step("admin: end-of-day count of an area");
+  // the shift close emptied Khu B: it receives goods again first
+  await page.getByRole("radio", { name: "Lầu 1 - Khu B" }).click();
+  await page.locator(".action").filter({ hasText: "Nhận thêm" }).click();
+  await pick("Pepsi", 22);
+  await slip().getByRole("button", { name: /Nhận hàng/ }).click();
+  await toast(/Đã nhận 1 mặt hàng · PX-/);
+  await page.getByRole("button", { name: /Quay lại/ }).first().click();
   await nav("Kiểm kê");
   await page.getByRole("radio", { name: "Lầu 1 - Khu B" }).click();
   await page.getByRole("button", { name: /Đếm & nhận hết hàng về kho/ }).click();
@@ -247,7 +255,7 @@ try {
   await page.getByRole("button", { name: "Ghi kiểm kê" }).waitFor();
   await nav("Kho tổng");
   await page.getByRole("tab", { name: "Khu đền hàng" }).click();
-  await page.locator(".dh-group").filter({ hasText: "Lầu 1 - Khu B" }).waitFor();
+  await page.locator(".dh-group").filter({ hasText: "Lầu 1 - Khu B" }).locator(".dh-share").getByText(/Chia đều cho nhân viên trực khu|chưa chia/).first().waitFor();
   await shot("admin-khudenhang");
   const muc = page.getByRole("textbox", { name: "Mức phạt nhập hàng không báo" });
   await muc.fill("20000");

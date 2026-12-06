@@ -446,8 +446,16 @@ async fn thu_kho_runs_the_shift_and_staff_rotate(pool: PgPool) {
     assert_eq!(owed[0]["location_id"].as_i64(), Some(s.khu_a));
     assert_eq!(owed[0]["so_luong"], 1.0);
     assert_eq!(owed[0]["nhan_vien_ca"], "An, Bình");
-    // the warehouse closes the shift
+    // the area's debt is shared by the staff assigned to it when it was booked (Bình had moved)
+    assert_eq!(owed[0]["nguoi_chiu"], json!([{"id": s.nv1, "ten": "An", "ma_nv": "NV1"}]));
+    // the warehouse closes the shift: it resets everything but kho tổng and unpaid debts
+    assert_eq!(bal(&pool, s.nuoc, s.khu_a).await, 7.0);
     rpc(&ctx, "ca.ket", json!({"shift_id": shift_id})).await;
+    assert_eq!((bal(&pool, s.nuoc, s.khu_a).await, bal(&pool, s.nuoc, s.kho).await), (0.0, 97.0));
+    let assigned: i64 = sqlx::query_scalar("SELECT count(*) FROM employees WHERE khu_id IS NOT NULL").fetch_one(&pool).await.unwrap();
+    assert_eq!(assigned, 0);
+    let owed = rpc(&ctx, "denhang.list", json!({})).await;
+    assert_eq!((owed[0]["so_luong"].as_f64(), owed[0]["nguoi_chiu"][0]["ten"].as_str()), (Some(1.0), Some("An")));
     let list = rpc(&ctx, "ca.list", json!({})).await;
     let closed = list.as_array().unwrap().iter().find(|x| x["id"].as_i64() == Some(shift_id)).unwrap();
     assert_eq!(closed["da_chot"], true);
