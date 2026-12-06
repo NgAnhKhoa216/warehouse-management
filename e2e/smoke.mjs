@@ -257,6 +257,11 @@ try {
   await page.getByRole("tab", { name: "Khu đền hàng" }).click();
   await page.locator(".dh-group").filter({ hasText: "Lầu 1 - Khu B" }).locator(".dh-share").getByText(/Chia đều cho nhân viên trực khu|chưa chia/).first().waitFor();
   await shot("admin-khudenhang");
+  await page.getByRole("button", { name: "Tạo thông báo nhóm" }).click();
+  const msg = await page.getByRole("textbox", { name: "Nội dung thông báo" }).inputValue();
+  if (!/THÔNG BÁO ĐỀN HÀNG[\s\S]*LẦU 1 - KHU B[\s\S]*TỔNG CẦN ĐÓNG/.test(msg)) throw new Error("bad group message:\n" + msg);
+  await shot("admin-thongbao");
+  await page.keyboard.press("Escape");
   const muc = page.getByRole("textbox", { name: "Mức phạt nhập hàng không báo" });
   await muc.fill("20000");
   await muc.press("Enter");

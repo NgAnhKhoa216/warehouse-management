@@ -279,6 +279,7 @@ function StockFilter({ locationId }: { locationId: number }) {
 
 // ---------- Nhân viên đền hàng ----------
 function DenHang() {
+  const [message, setMessage] = useState<string | null>(null);
   const [status, setStatus] = useState<"cho" | "da">("cho");
   const [adding, setAdding] = useState(false);
   const list = useLoad(() => rows("denhang.list", { da_dong: status === "da" }), [status]);
@@ -326,7 +327,10 @@ function DenHang() {
     <div className="page-flow">
       <div className="dh-top">
         <Chips label="Trạng thái" value={status} onChange={setStatus} options={[{ value: "cho", label: "Chưa đóng tiền" }, { value: "da", label: "Đã đóng" }]} />
-        <button className="btn btn-primary" onClick={() => setAdding(true)}>Thêm khoản đền</button>
+        <div className="row">
+          {status === "cho" && groups.length > 0 && <button className="btn" onClick={() => setMessage(debtMessage(groups))}>Tạo thông báo nhóm</button>}
+          <button className="btn btn-primary" onClick={() => setAdding(true)}>Thêm khoản đền</button>
+        </div>
       </div>
       <div className="dh-phat">
         <span>Mức phạt khi khu trả hàng nhập không báo (mỗi lần, 0 = không phạt)</span>
@@ -369,13 +373,15 @@ function DenHang() {
           </ul>
         </section>
       ))}
+      <ShareMessage text={message} onClose={() => setMessage(null)} />
       <AddCompensation open={adding} onClose={() => setAdding(false)} onAdded={() => { setAdding(false); setStatus("cho"); list.reload(); }} />
     </div>
   );
 }
 
 /** An area's debts, each shared evenly by the staff assigned to the area when it was booked. */
-function AreaShare({ rows: list }: { rows: Row[] }) {
+/** Each person's even share of an area's debts (by the staff assigned when each debt was booked). */
+function shares(list: Row[]) {
   const per = new Map<number, { e: Row; tien: number }>();
   let unshared = 0, noStaff = false;
   for (const r of list) {
@@ -387,12 +393,60 @@ function AreaShare({ rows: list }: { rows: Row[] }) {
       per.set(staff[i].id, x);
     });
   }
+  return { per, unshared, noStaff };
+}
+
+function AreaShare({ rows: list }: { rows: Row[] }) {
+  const { per, unshared, noStaff } = shares(list);
   return (
     <div className="dh-share">
       {per.size > 0 && <span className="muted">Chia đều cho nhân viên trực khu khi phát sinh khoản đền:</span>}
       {per.size > 0 && <ul>{[...per.values()].map(({ e, tien }) => <li key={e.id}><b>{e.ten}</b> <span className="muted">{e.ma_nv}</span> · {money(tien)}</li>)}</ul>}
       {noStaff && <span className="muted">{unshared > 0 ? `${money(unshared)} chưa chia` : "Có khoản chưa chia"}: lúc ghi khoản đền khu chưa có nhân viên được phân.</span>}
     </div>
+  );
+}
+
+type DebtGroup = { id: string; ten: string; rows: Row[]; tien: number; thieuGia: number };
+
+/** Plain-text summary of unpaid debts, to paste into the staff chat group (Messenger, Zalo…). */
+function debtMessage(groups: DebtGroup[]) {
+  const total = groups.reduce((t, g) => t + g.tien, 0);
+  const line = "━━━━━━━━━━━━━━━";
+  const out = ["📢 THÔNG BÁO ĐỀN HÀNG", `🗓 ${weekday(today())}`, line];
+  for (const g of groups) {
+    const khu = g.id.startsWith("khu-");
+    const phat = g.rows.filter((r) => r.phat).reduce((t, r) => t + Number(r.so_tien || 0), 0);
+    out.push("", `${khu ? "🏬" : "👤"} ${(khu ? g.ten : `Nhân viên ${g.ten}`).toUpperCase()} · ${money(g.tien) || "0 đ"}`);
+    if (phat) out.push(`   ⚠️ Gồm ${money(phat)} phạt nhập hàng không báo`);
+    if (khu) {
+      const { per, unshared, noStaff } = shares(g.rows);
+      for (const { e, tien } of per.values()) out.push(`   👉 ${e.ten}: ${money(tien)}`);
+      if (noStaff && unshared > 0) out.push(`   ❔ Chưa chia: ${money(unshared)}`);
+    }
+    if (g.thieuGia) out.push(`   ⏳ Còn ${g.thieuGia} khoản chưa chốt số tiền`);
+  }
+  out.push("", line, `💰 TỔNG CẦN ĐÓNG: ${money(total)}`, "🙏 Mọi người vui lòng đóng tiền cho thủ kho. Đóng rồi sẽ được gạch khỏi danh sách nhé!");
+  return out.join("\n");
+}
+
+function ShareMessage({ text, onClose }: { text: string | null; onClose: () => void }) {
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text ?? "");
+      toast("Đã sao chép. Mở nhóm Messenger và dán (Ctrl+V).");
+      onClose();
+    } catch {
+      toast("Không sao chép tự động được. Hãy bôi đen đoạn tin rồi bấm Ctrl+C.", "err");
+    }
+  };
+  return (
+    <Sheet open={text != null} onClose={onClose} title="Thông báo đền hàng">
+      <div className="confirm-body">
+        <textarea className="input dh-msg" readOnly value={text ?? ""} aria-label="Nội dung thông báo" onFocus={(e) => e.currentTarget.select()} />
+        <button className="btn btn-primary btn-xl" onClick={copy}>Sao chép thông báo</button>
+      </div>
+    </Sheet>
   );
 }
 

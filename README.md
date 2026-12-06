@@ -36,6 +36,8 @@ Giao diện dùng lại đúng bộ CSS của bản demo (menu tối, phiếu v�
 
 **Chia tiền đền theo nhân viên (v0.6.2):** mỗi khoản đền/phạt của khu lưu lại các nhân viên đang được phân vào khu lúc ghi khoản đó; Khu đền hàng hiện tên từng người và số tiền chia đều (ví dụ khu đền 300.000 đ, 3 người trực → mỗi người 100.000 đ; tiền lẻ đồng dồn cho người đầu). Khoản ghi lúc khu chưa có ai được phân hiện “chưa chia”. Khoản đền có từ trước v0.6.2 được gán cho nhân viên đang phân khu lúc nâng cấp.
 
+**Thông báo nhóm (v0.6.3):** Khu đền hàng → **Tạo thông báo nhóm** soạn sẵn tin (từng khu, từng người, tiền phạt, tổng cần đóng) để sao chép và dán vào nhóm Messenger/Zalo. Ứng dụng không tự gửi: Messenger không cho bot gửi vào nhóm chat.
+
 **Kết ca đặt lại mọi thứ (v0.6.2)** trừ tồn kho tổng và tiền đền/phạt chưa đóng: hàng còn ở các khu tự trả về kho tổng theo số trên máy (tồn âm điều chỉnh về 0, không ghi thất thoát; muốn ghi thiếu thì Kiểm kê trước), và mọi nhân viên bị bỏ phân khu, ca sau phân lại trong Theo khu.
 
 **Nâng cấp từ v0.5:** dữ liệu được giữ nguyên; thêm cột đánh dấu khoản phạt trong đền hàng.
